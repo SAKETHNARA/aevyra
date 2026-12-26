@@ -1,0 +1,167 @@
+import type {ExpenseEntry, MemoryItem, TripSummary} from '../types';
+import destManaliImg from '../assets/images/dest_manali_valley_1797095744474.jpg';
+import destLadakhImg from '../assets/images/dest_ladakh_pangong_1797095746070.jpg';
+import destJaipurImg from '../assets/images/dest_jaipur_palace_1797095746204.jpg';
+import destMunnarImg from '../assets/images/dest_munnar_tea_1797095746211.jpg';
+import destGoaImg from '../assets/images/dest_goa_coast_1797095746748.jpg';
+import destHyderabadImg from '../assets/images/dest_hyderabad_charminar_1797124373753.jpg';
+
+export const SAMPLE_TRIPS: TripSummary[] = [
+  {
+    id: 'trip-himalayan-loop',
+    title: 'Himachal & Lahaul Autumn Loop',
+    routeLabel: 'Delhi → Manali → Sissu → Naggar',
+    dateRange: 'Oct 12 – Oct 18 (Sample)',
+    status: 'upcoming',
+    travellers: 3,
+    budgetInr: 42000,
+    imageUrl: destManaliImg,
+    collaborators: ['Aarav M.', 'Kavya R.', 'Rohan S.'],
+    isSampleDemo: true,
+  },
+  {
+    id: 'trip-ladakh-circuit',
+    title: 'Ladakh High-Altitude Circuit',
+    routeLabel: 'Leh → Nubra → Pangong Tso',
+    dateRange: 'Jun 04 – Jun 11 (Sample)',
+    status: 'active',
+    travellers: 2,
+    budgetInr: 58000,
+    imageUrl: destLadakhImg,
+    collaborators: ['Ananya K.', 'Vikram D.'],
+    isSampleDemo: true,
+  },
+  {
+    id: 'trip-jaipur-heritage',
+    title: 'Aravalli Sandstone Weekend',
+    routeLabel: 'Jaipur → Amber → Nahargarh',
+    dateRange: 'Jan 18 – Jan 20 (Sample)',
+    status: 'completed',
+    travellers: 4,
+    budgetInr: 24000,
+    imageUrl: destJaipurImg,
+    collaborators: ['Meera N.', 'Siddharth P.', 'Neha T.', 'Arjun V.'],
+    isSampleDemo: true,
+  },
+  {
+    id: 'trip-munnar-mist',
+    title: 'Western Ghats Tea Ridge Retreat',
+    routeLabel: 'Hyderabad → Kochi → Munnar',
+    routeLabelShort: 'HYD → COK → Munnar',
+    dateRange: 'Nov 02 – Nov 06 (Sample)',
+    status: 'shared',
+    travellers: 3,
+    budgetInr: 31500,
+    imageUrl: destMunnarImg,
+    collaborators: ['Priya G.', 'Karthik B.', 'Devika R.'],
+    isSampleDemo: true,
+  } as TripSummary,
+];
+
+export const SAMPLE_MEMORIES: MemoryItem[] = [
+  {
+    id: 'mem-1',
+    tripTitle: 'Himachal & Lahaul Loop',
+    dayNumber: 1,
+    location: 'Beas River Valley, Manali',
+    caption: 'Early morning mist drifting through the deodar pines before the trailhead.',
+    mediaType: 'photo',
+    imageUrl: destManaliImg,
+    capturedLabel: 'Day 1 · 06:45 (Sample)',
+  },
+  {
+    id: 'mem-2',
+    tripTitle: 'Ladakh High-Altitude Circuit',
+    dayNumber: 2,
+    location: 'Pangong Tso Shore',
+    caption: 'Mirror-still cobalt water along the eastern ridge at 4,225 meters.',
+    mediaType: 'photo',
+    imageUrl: destLadakhImg,
+    capturedLabel: 'Day 2 · 11:20 (Sample)',
+  },
+  {
+    id: 'mem-3',
+    tripTitle: 'Aravalli Sandstone Weekend',
+    dayNumber: 1,
+    location: 'Maota Lake & Amber Ramparts',
+    caption: 'Golden hour reflections along the sandstone walls of Amber Fort.',
+    mediaType: 'photo',
+    imageUrl: destJaipurImg,
+    capturedLabel: 'Day 1 · 17:40 (Sample)',
+  },
+  {
+    id: 'mem-4',
+    tripTitle: 'Western Ghats Retreat',
+    dayNumber: 2,
+    location: 'Kolukkumalai Tea Estates',
+    caption: 'Sunrise breaking above the cloud line across emerald tea slopes.',
+    mediaType: 'video',
+    imageUrl: destMunnarImg,
+    capturedLabel: 'Day 2 · 06:15 (Sample Clip)',
+  },
+  {
+    id: 'mem-5',
+    tripTitle: 'South Goa Coastal Escape',
+    dayNumber: 3,
+    location: 'Palolem Crescent Cove',
+    caption: 'Quiet dusk tide under leaning palms after the fishing boats anchored.',
+    mediaType: 'photo',
+    imageUrl: destGoaImg,
+    capturedLabel: 'Day 3 · 18:10 (Sample)',
+  },
+  {
+    id: 'mem-6',
+    tripTitle: 'Deccan Heritage Walk',
+    dayNumber: 1,
+    location: 'Charminar & Old Quarter, Hyderabad',
+    caption:
+      'Illuminated limestone arches and evening twilight glow in the historic Deccan quarter.',
+    mediaType: 'photo',
+    imageUrl: destHyderabadImg,
+    illustrationVariant: 'hyderabad',
+    capturedLabel: 'Day 1 · 18:30 (Sample)',
+  },
+];
+
+export const SAMPLE_EXPENSES: ExpenseEntry[] = [
+  {
+    id: 'exp-1',
+    title: 'Cedar Pine Cabin Stay (3 nights)',
+    category: 'Stay',
+    amountInr: 14400,
+    paidBy: 'Aarav',
+    dayNumber: 1,
+  },
+  {
+    id: 'exp-2',
+    title: 'Overnight Volvo & Local Cab Transfers',
+    category: 'Transit',
+    amountInr: 8600,
+    paidBy: 'Kavya',
+    dayNumber: 1,
+  },
+  {
+    id: 'exp-3',
+    title: 'Riverside Cafe & Himachali Meals',
+    category: 'Food',
+    amountInr: 4950,
+    paidBy: 'Rohan',
+    dayNumber: 2,
+  },
+  {
+    id: 'exp-4',
+    title: 'Atal Tunnel Permit & Valley Excursion',
+    category: 'Activities',
+    amountInr: 3600,
+    paidBy: 'Aarav',
+    dayNumber: 2,
+  },
+  {
+    id: 'exp-5',
+    title: 'Trail Crampons & Thermal Layers',
+    category: 'Gear',
+    amountInr: 2250,
+    paidBy: 'Kavya',
+    dayNumber: 3,
+  },
+];

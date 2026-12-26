@@ -1,0 +1,6 @@
+{
+  "name": "Aevyra",
+  "description": "Aevyra — The Art of Exploring. An AI-powered travel planning and exploration platform focused on India.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

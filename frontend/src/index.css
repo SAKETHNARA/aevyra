@@ -1,0 +1,628 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  /* ========================================================================
+   * AEVYRA — IMPERIAL HORIZON GLASS EDITION (Phase 1 Global Design Tokens)
+   * Default Dark Ocean Blue & Elegant Teal Foundation
+   * ====================================================================== */
+
+  /* 1. Background & Surface Colours */
+  --background: #05131e;
+  --surface: #0a2233;
+  --surface-secondary: #103146;
+  --surface-elevated: #16425a;
+  --smoky-titanium: #555352;
+  --bg-gradient-fallback: linear-gradient(145deg, #04101a 0%, #092639 52%, #0d394a 100%);
+  --bg-overlay-top: rgba(5, 19, 31, 0.40);
+  --bg-overlay-mid: rgba(9, 33, 49, 0.28);
+  --bg-overlay-bottom: rgba(4, 15, 24, 0.72);
+  --bg-scrim-radial: radial-gradient(
+    ellipse 80% 55% at 50% 0%,
+    rgba(34, 211, 238, 0.16),
+    transparent 72%
+  );
+
+  /* 2. Accent & Typography Colours */
+  --primary: #2dd4bf;
+  --primary-dark: #0d9488;
+  --primary-light: #67e8f9;
+  --text-primary: #f1f9fd;
+  --text-secondary: #cbe2ee;
+  --text-muted: #90b3c6;
+  --text-on-gold: #04141d;
+  --gold-gradient: linear-gradient(135deg, #0d9488, #14b8a6, #38bdf8);
+
+  /* 3. Glass Transparency, Surface & Border Opacity Tokens */
+  --glass-opacity: 0.12;
+  --glass-light: rgba(220, 246, 255, 0.065);
+  --glass-surface: rgba(182, 234, 250, 0.115);
+  --glass-medium: rgba(9, 34, 50, 0.27);
+  --glass-strong: rgba(6, 22, 35, 0.46);
+  --glass-background: rgba(11, 40, 58, 0.22);
+  --glass-dark: rgba(5, 19, 30, 0.44);
+  --glass-hover: rgba(210, 243, 255, 0.16);
+  --glass-border: rgba(215, 244, 255, 0.21);
+  --glass-border-subtle: rgba(215, 244, 255, 0.12);
+  --glass-border-strong: rgba(103, 232, 249, 0.44);
+  --glass-gold-border: rgba(94, 234, 212, 0.44);
+  --glass-highlight: rgba(236, 251, 255, 0.24);
+  --focus-ring: rgba(103, 232, 249, 0.74);
+
+  /* 4. Adaptive Backdrop Blur & Saturation */
+  --glass-blur-sm: 14px;
+  --glass-blur: 20px;
+  --glass-blur-strong: 26px;
+  --glass-saturate: 1.5;
+
+  /* 5. Border Radius Scale (16px Default Glass Radius) */
+  --radius-sm: 10px;
+  --radius-md: 12px;
+  --radius-glass: 16px;
+  --radius-lg: 20px;
+  --radius-xl: 24px;
+  --radius-full: 9999px;
+  --glass-radius-md: var(--radius-md);
+  --glass-radius-lg: var(--radius-glass);
+  --glass-radius-xl: var(--radius-xl);
+
+  /* 6. Spacing Scale */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.25rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --space-10: 2.5rem;
+  --space-12: 3rem;
+  --layout-gutter: 1.25rem;
+  --section-gap: 2.5rem;
+
+  /* 7. Ambient Shadows & Lighting */
+  --glass-shadow: rgba(2, 10, 18, 0.50);
+  --shadow-glass-sm: 0 10px 26px -12px rgba(2, 10, 18, 0.42);
+  --shadow-glass-md: 0 20px 48px -18px rgba(2, 10, 18, 0.54);
+  --shadow-glass-lg: 0 28px 68px -20px rgba(2, 10, 18, 0.64);
+  --gold-glow: rgba(45, 212, 191, 0.34);
+  --card-glow: rgba(56, 189, 248, 0.24);
+  --ambient-orb-1: rgba(34, 211, 238, 0.28);
+  --ambient-orb-2: rgba(20, 184, 166, 0.24);
+  --ambient-orb-3: rgba(14, 116, 144, 0.32);
+
+  /* 8. Sidebar & Chart Tokens */
+  --sidebar-bg: rgba(7, 27, 42, 0.38);
+  --sidebar-active-bg: rgba(45, 212, 191, 0.18);
+  --sidebar-active-border: rgba(103, 232, 249, 0.48);
+  --chart-1: #2dd4bf;
+  --chart-2: #38bdf8;
+  --chart-3: #34d399;
+  --chart-4: #818cf8;
+  --chart-5: #f59e0b;
+  --chart-6: #67e8f9;
+
+  /* 9. Animation Duration & Easing Tokens */
+  --motion-instant: 100ms;
+  --motion-fast: 150ms;
+  --motion-normal: 260ms;
+  --motion-slow: 420ms;
+  --motion-theme: 360ms;
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring-soft: cubic-bezier(0.34, 1.32, 0.64, 1);
+
+  /* 10. Unified Semantic Surface & Accent Mappings */
+  --bg-canvas: var(--background);
+  --bg-surface: var(--surface);
+  --bg-elevated: var(--surface-secondary);
+  --bg-glass: var(--glass-medium);
+  --border-hairline: rgba(215, 242, 252, 0.15);
+  --accent-primary: var(--primary);
+  --accent-primary-fg: var(--text-on-gold);
+  --accent-secondary: #38bdf8;
+  --accent-earth: #d5a555;
+  --accent-text: var(--primary-light);
+  --accent-gradient: var(--gold-gradient);
+  --surface-input: var(--glass-light);
+  --surface-selected: var(--sidebar-active-bg);
+  --border-focus: var(--focus-ring);
+  --border-accent: var(--glass-border-strong);
+  --interactive-hover-bg: var(--glass-hover);
+  --interactive-disabled-bg: var(--glass-light);
+  --interactive-disabled-text: var(--text-muted);
+  --shadow-card: var(--shadow-glass-md);
+  --status-success: #15803d;
+  --status-warning: #b45309;
+  --status-error: #b91c1c;
+  --status-info: #1d4ed8;
+  --hero-deep: rgba(4, 8, 16, 0.78);
+  --hero-text: #f8fafc;
+  --hero-muted: rgba(248, 250, 252, 0.78);
+
+  /* 11. Accessible Semantic States */
+  --semantic-success: #34d399;
+  --semantic-warning: #f59e0b;
+  --semantic-error: #f87171;
+
+  /* 12. Editorial Typography Scale */
+  --font-display: 'Cormorant Garamond', Georgia, serif;
+  --font-sans: 'Manrope', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-base: 1rem;
+  --text-lg: 1.125rem;
+  --text-xl: 1.25rem;
+  --text-2xl: 1.5rem;
+  --text-display: clamp(2.25rem, 4.4vw, 3.75rem);
+  --leading-tight: 1.12;
+  --leading-normal: 1.55;
+  --leading-relaxed: 1.7;
+}
+
+.dark {
+  --status-success: #4ade80;
+  --status-warning: #fbbf24;
+  --status-error: #fca5a5;
+  --status-info: #93c5fd;
+}
+
+/* Desktop & Tablet Full 35px Frosted Glass Fidelity */
+@media (min-width: 768px) {
+  :root {
+    --glass-blur: 35px;
+    --glass-blur-strong: 40px;
+  }
+}
+
+html {
+  scroll-behavior: smooth;
+  font-family: var(--font-sans);
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  overflow-x: clip;
+  transition:
+    background-color var(--motion-theme) var(--ease-out-expo),
+    color var(--motion-normal) ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+.reduced-motion *,
+.reduced-motion *::before,
+.reduced-motion *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+}
+
+/* Lightweight Motion Tier (mobile / low-power / user-selected) */
+.lightweight-motion {
+  --glass-blur-sm: 10px;
+  --glass-blur: 14px;
+  --glass-blur-strong: 18px;
+  --shadow-glass-md: 0 14px 32px -14px rgba(2, 10, 18, 0.44);
+  --shadow-glass-lg: 0 20px 44px -16px rgba(2, 10, 18, 0.52);
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  -webkit-font-smoothing: antialiased;
+  overflow-x: clip;
+  transition:
+    background-color var(--motion-theme) var(--ease-out-expo),
+    color var(--motion-normal) ease;
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono-tabular {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.dark input[type='date'],
+.dark input[type='time'],
+.dark input[type='datetime-local'] {
+  color-scheme: dark;
+}
+
+/* ========================================================================
+ * Global Imperial Horizon Glassmorphism Surface Primitives
+ * ====================================================================== */
+.aevyra-glass {
+  background: var(--glass-background);
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  border: 1px solid var(--glass-border);
+  box-shadow:
+    var(--shadow-glass-md),
+    inset 0 1px 0 var(--glass-highlight);
+  transition:
+    background-color var(--motion-theme) var(--ease-out-expo),
+    border-color var(--motion-fast) ease,
+    box-shadow var(--motion-normal) var(--ease-out-expo);
+}
+
+/* Lightweight tint without heavy nested backdrop-filter bloat */
+.aevyra-glass-light {
+  background: var(--glass-light);
+  border: 1px solid var(--glass-border-subtle);
+  box-shadow:
+    var(--shadow-glass-sm),
+    inset 0 1px 0 var(--glass-highlight);
+  transition:
+    background-color var(--motion-fast) ease,
+    border-color var(--motion-fast) ease,
+    box-shadow var(--motion-normal) var(--ease-out-expo);
+}
+
+.aevyra-glass-surface {
+  background: var(--glass-surface);
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  border: 1px solid var(--glass-border);
+  box-shadow:
+    0 0 28px -12px var(--card-glow),
+    var(--shadow-glass-md),
+    inset 0 1px 0 var(--glass-highlight);
+  transition:
+    background-color var(--motion-theme) var(--ease-out-expo),
+    border-color var(--motion-fast) ease,
+    box-shadow var(--motion-normal) var(--ease-out-expo);
+}
+
+.aevyra-glass-medium {
+  background: var(--glass-medium);
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  border: 1px solid var(--glass-border);
+  box-shadow:
+    0 0 30px -12px var(--card-glow),
+    var(--shadow-glass-md),
+    inset 0 1px 0 var(--glass-highlight);
+  transition:
+    background-color var(--motion-theme) var(--ease-out-expo),
+    border-color var(--motion-fast) ease,
+    box-shadow var(--motion-normal) var(--ease-out-expo);
+}
+
+.aevyra-glass-strong {
+  background: var(--glass-strong);
+  backdrop-filter: blur(var(--glass-blur-strong)) saturate(var(--glass-saturate));
+  -webkit-backdrop-filter: blur(var(--glass-blur-strong)) saturate(var(--glass-saturate));
+  border: 1px solid var(--glass-border);
+  box-shadow:
+    0 0 34px -14px var(--card-glow),
+    var(--shadow-glass-lg),
+    inset 0 1px 0 var(--glass-highlight);
+  transition:
+    background-color var(--motion-theme) var(--ease-out-expo),
+    border-color var(--motion-fast) ease,
+    box-shadow var(--motion-normal) var(--ease-out-expo);
+}
+
+.aevyra-glass-gold {
+  background: var(--glass-surface);
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  border: 1px solid var(--glass-gold-border);
+  box-shadow:
+    0 0 32px -10px var(--card-glow),
+    0 0 26px -12px var(--gold-glow),
+    var(--shadow-glass-md),
+    inset 0 1px 0 var(--glass-highlight);
+  transition:
+    background-color var(--motion-theme) var(--ease-out-expo),
+    border-color var(--motion-fast) ease,
+    box-shadow var(--motion-normal) var(--ease-out-expo);
+}
+
+.aevyra-glass-sidebar {
+  background: var(--sidebar-bg);
+  backdrop-filter: blur(var(--glass-blur-strong)) saturate(var(--glass-saturate));
+  -webkit-backdrop-filter: blur(var(--glass-blur-strong)) saturate(var(--glass-saturate));
+  border: 1px solid var(--glass-border);
+  box-shadow:
+    var(--shadow-glass-lg),
+    0 0 34px -14px var(--card-glow),
+    inset 0 1px 0 var(--glass-highlight);
+  transition:
+    background-color var(--motion-theme) var(--ease-out-expo),
+    border-color var(--motion-fast) ease,
+    box-shadow var(--motion-normal) var(--ease-out-expo);
+}
+
+/* Lightweight Glass Surface Without Nested Backdrop Blur (for children inside glass panels) */
+.aevyra-glass-inner {
+  background: var(--glass-light);
+  border: 1px solid var(--glass-border-subtle);
+  box-shadow: inset 0 1px 0 var(--glass-highlight);
+}
+
+.aevyra-card-glow {
+  border-color: var(--glass-border);
+  box-shadow:
+    0 0 26px -10px var(--card-glow),
+    var(--shadow-glass-md),
+    inset 0 1px 0 var(--glass-highlight);
+  transition:
+    box-shadow var(--motion-normal) var(--ease-out-expo),
+    border-color var(--motion-fast) ease,
+    transform var(--motion-normal) var(--ease-out-expo),
+    background-color var(--motion-fast) ease;
+}
+
+.aevyra-card-glow:hover {
+  border-color: var(--glass-border-strong);
+  box-shadow:
+    0 0 36px -6px var(--card-glow),
+    0 0 42px -14px var(--gold-glow),
+    var(--shadow-glass-lg),
+    inset 0 1px 0 var(--glass-highlight);
+}
+
+.aevyra-gold-btn {
+  background: var(--gold-gradient);
+  color: var(--text-on-gold);
+  box-shadow:
+    0 8px 24px -8px var(--gold-glow),
+    inset 0 1px 0 rgba(255, 255, 255, 0.34);
+  transition:
+    transform var(--motion-fast) var(--ease-out-expo),
+    filter var(--motion-fast) ease,
+    box-shadow var(--motion-fast) ease;
+}
+
+.aevyra-gold-btn:hover {
+  filter: brightness(1.07);
+  box-shadow:
+    0 12px 30px -8px var(--gold-glow),
+    inset 0 1px 0 rgba(255, 255, 255, 0.42);
+}
+
+.aevyra-gold-btn:active {
+  transform: scale(0.975);
+}
+
+/* Android / iOS Safe-Area Inset Helpers (Capacitor Ready) */
+.pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom, 0px));
+}
+
+.bottom-safe-dock {
+  bottom: max(0.75rem, env(safe-area-inset-bottom, 0.75rem));
+}
+
+.pt-safe-nav {
+  padding-top: calc(4.75rem + env(safe-area-inset-top, 0px));
+}
+
+/* Swipeable horizontal scrollers without chunky bars, paired with subtle edge fade */
+.aevyra-no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.aevyra-no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.aevyra-scroll-fade {
+  -webkit-mask-image: linear-gradient(to right, #000 0%, #000 90%, transparent 100%);
+  mask-image: linear-gradient(to right, #000 0%, #000 90%, transparent 100%);
+}
+
+@media (min-width: 1024px) {
+  .aevyra-scroll-fade {
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+}
+
+/* Shimmer loading animation for glass skeletons */
+@keyframes aevyra-shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.aevyra-shimmer {
+  background: linear-gradient(
+    90deg,
+    var(--glass-light) 25%,
+    var(--glass-highlight) 50%,
+    var(--glass-light) 75%
+  );
+  background-size: 200% 100%;
+  animation: aevyra-shimmer 1.8s infinite linear;
+}
+
+.aevyra-shimmer-paused {
+  animation-play-state: paused;
+}
+
+/* GPU-composited 3D perspective tilt + dynamic specular lighting (desktop Full tier) */
+.aevyra-tilt-card {
+  transform: perspective(1050px) rotateX(var(--tilt-rx, 0deg)) rotateY(var(--tilt-ry, 0deg))
+    translate3d(0, var(--tilt-ty, 0px), 0);
+  transform-style: preserve-3d;
+  transition:
+    transform 240ms var(--ease-out-expo),
+    border-color var(--motion-fast) ease,
+    box-shadow var(--motion-normal) var(--ease-out-expo);
+}
+
+.aevyra-tilt-glare {
+  background: radial-gradient(
+    420px circle at var(--glare-x, 50%) var(--glare-y, 20%),
+    rgba(255, 255, 255, 0.2),
+    rgba(255, 255, 255, 0.05) 38%,
+    transparent 68%
+  );
+  opacity: var(--glare-opacity, 0);
+  transition: opacity 220ms ease-out;
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border-hairline);
+  border-radius: 3px;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* Transparent glossy Google Maps InfoWindow override */
+.aevyra-gm-map-wrap .gm-style .gm-style-iw,
+.aevyra-gm-map-wrap .gm-style .gm-style-iw-c,
+.aevyra-gm-map-wrap .gm-style .gm-style-iw-c:focus,
+.aevyra-gm-map-wrap .gm-style .gm-style-iw-d {
+  background: transparent !important;
+  background-color: transparent !important;
+  box-shadow: none !important;
+  outline: none !important;
+  padding: 0 !important;
+  border-radius: 1rem !important;
+  overflow: visible !important;
+  max-height: none !important;
+}
+
+.aevyra-gm-map-wrap .gm-style .gm-style-iw-chr {
+  display: none !important;
+}
+
+.aevyra-gm-map-wrap .gm-style .gm-style-iw-tc,
+.aevyra-gm-map-wrap .gm-style .gm-style-iw-t {
+  filter: drop-shadow(0 6px 14px rgba(4, 15, 24, 0.45));
+}
+
+.aevyra-gm-map-wrap .gm-style .gm-style-iw-tc::after,
+.aevyra-gm-map-wrap .gm-style .gm-style-iw-t::after {
+  background: var(--bg-glass) !important;
+  border-bottom: 1px solid var(--glass-gold-border);
+  border-right: 1px solid var(--glass-gold-border);
+}
+
+/* ========================================================================
+ * Imperial Horizon Glass Range Sliders (Palette & Theme Aware)
+ * ====================================================================== */
+.aevyra-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 8px;
+  border-radius: 9999px;
+  background: linear-gradient(
+    to right,
+    var(--primary) 0%,
+    var(--primary-light) var(--slider-pct, 0%),
+    var(--glass-light) var(--slider-pct, 0%),
+    var(--glass-light) 100%
+  );
+  border: 1px solid var(--glass-border-subtle);
+  cursor: pointer;
+  transition: border-color var(--motion-fast) ease, box-shadow var(--motion-fast) ease;
+}
+
+.aevyra-slider:hover {
+  border-color: var(--glass-gold-border);
+}
+
+.aevyra-slider:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 3px;
+}
+
+.aevyra-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 9999px;
+  background: var(--gold-gradient);
+  border: 2px solid var(--surface);
+  box-shadow:
+    0 2px 10px -1px var(--gold-glow),
+    0 0 0 1px var(--glass-gold-border);
+  cursor: grab;
+  transition: transform 140ms var(--ease-out-expo), box-shadow 140ms ease;
+}
+
+.aevyra-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.12);
+  box-shadow:
+    0 0 0 4px var(--sidebar-active-bg),
+    0 4px 14px -2px var(--gold-glow);
+}
+
+.aevyra-slider::-webkit-slider-thumb:active {
+  cursor: grabbing;
+  transform: scale(1.04);
+}
+
+.aevyra-slider::-moz-range-thumb {
+  width: 20px;
+  height: 20px;
+  border-radius: 9999px;
+  background: var(--gold-gradient);
+  border: 2px solid var(--surface);
+  box-shadow:
+    0 2px 10px -1px var(--gold-glow),
+    0 0 0 1px var(--glass-gold-border);
+  cursor: grab;
+  transition: transform 140ms var(--ease-out-expo), box-shadow 140ms ease;
+}
+
+.aevyra-slider::-moz-range-thumb:hover {
+  transform: scale(1.12);
+  box-shadow:
+    0 0 0 4px var(--sidebar-active-bg),
+    0 4px 14px -2px var(--gold-glow);
+}
+
+
+.aevyra-print { display: none; }
+@media print {
+  body:has(> .aevyra-print) > :not(.aevyra-print) { display: none !important; }
+  body:has(> .aevyra-print) { background: white; height: auto; overflow: visible; }
+  body > .aevyra-print {
+    display: block; white-space: pre-wrap; overflow-wrap: anywhere;
+    font: 12pt/1.6 "Plus Jakarta Sans", sans-serif; color: black;
+  }
+}
