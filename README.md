@@ -223,7 +223,7 @@ Public production maps are curated Vector Map data rather than live global cover
 
 ## Developer information
 
-Owner-approved author identity, GitHub username, email, LinkedIn and personal-site details were not supplied. Add them only after approval; no identities or contact details are invented here.
+The repository owner is Saketh Nara on GitHub as [SAKETHNARA](https://github.com/SAKETHNARA). No additional personal contact details are published here.
 
 ## License
 
@@ -231,6 +231,6 @@ This project is licensed under the [MIT License](LICENSE). Third-party dependenc
 
 ## Repository status
 
-The local repository is initialized on `main` with the reviewed publication manifest staged. The approved GitHub remote, initial commit and public push are completed only after final identity and authentication verification.
+The approved public repository is available at [github.com/SAKETHNARA/aevyra](https://github.com/SAKETHNARA/aevyra) on the `main` branch. Stage E deployment is intentionally out of scope.
 
 The owner-facing GitHub publication checklist and final restructuring report are maintained as ignored local release material; the publishable documentation set is listed above.
