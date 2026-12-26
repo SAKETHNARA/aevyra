@@ -113,6 +113,8 @@ flowchart LR
 
 More detailed diagrams and data-flow notes are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
+Free Cloudflare Pages and Render deployment settings, environment-variable boundaries and the split-origin verification checklist are documented in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). A live deployment is not claimed until the owner completes the external verification steps there.
+
 ## Installation and local development
 
 The project was validated with Node.js 24.14.0 and npm 11.9.0. Use a current Node.js LTS-compatible runtime. Docker, WSL, local Supabase and paid services are not required.

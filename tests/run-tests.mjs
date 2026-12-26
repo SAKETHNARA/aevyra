@@ -21,6 +21,7 @@ const testFiles = [
   resolve(projectRoot, 'tests/regression/drive-key-rotation.test.ts'),
   resolve(projectRoot, 'tests/regression/dynamic-explore.test.ts'),
   resolve(projectRoot, 'tests/regression/stage-d-restructuring.test.ts'),
+  resolve(projectRoot, 'tests/regression/stage-e-deployment.test.ts'),
 ];
 const outputDir = await mkdtemp(join(tmpdir(), 'aevyra-phase37-tests-'));
 

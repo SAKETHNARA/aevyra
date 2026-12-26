@@ -1,4 +1,5 @@
 import {SAMPLE_DESTINATIONS} from '../../data/destinations';
+import {apiUrl} from '../api/apiBaseUrl';
 import {sanitizeHttpUrl} from '../../utils/common';
 import type {SavedPlaceSnapshot} from '../../store/savedStore';
 import type {
@@ -1300,7 +1301,7 @@ export async function fetchPlaceIntelligence(
 
   const pending = (async (): Promise<PlaceIntelligenceState> => {
     try {
-      const res = await fetch('/api/place-intelligence', {
+      const res = await fetch(apiUrl('/api/place-intelligence'), {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({

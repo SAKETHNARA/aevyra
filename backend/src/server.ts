@@ -7,6 +7,7 @@ import os from 'node:os';
 import express, {type Request, type Response} from 'express';
 import {createDriveOAuthState, isDriveOAuthStateValid, type DriveOAuthState} from '../../shared/driveContracts.ts';
 import {parseAiJson, validateAiItineraryDraft} from '../../shared/aiResponseValidation.ts';
+import {frontendCallbackUrl, isAllowedOrigin, listenHost} from './deploymentConfig.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -335,7 +336,12 @@ function supabaseFailure(result: {response: globalThis.Response; errorCode?: str
 function redirectDriveCallback(res: Response, result: 'connected' | 'error', reason?: string): void {
   const params = new URLSearchParams({drive: result});
   if (reason) params.set('reason', reason);
-  res.redirect(302, `/memories?${params.toString()}`);
+  const callbackUrl = frontendCallbackUrl(`/memories?${params.toString()}`, process.env.FRONTEND_ORIGIN, IS_PRODUCTION);
+  if (!callbackUrl) {
+    res.status(500).json({error: 'The frontend origin is not configured for this hosted callback.', status: 'FRONTEND_ORIGIN_NOT_CONFIGURED'});
+    return;
+  }
+  res.redirect(302, callbackUrl);
 }
 
 function driveCallbackReason(error: unknown): string {
@@ -632,6 +638,29 @@ async function startServer() {
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('Permissions-Policy', 'camera=(), microphone=()');
     next();
+  });
+  app.use((req, res, next) => {
+    const origin = req.headers.origin;
+    if (!isAllowedOrigin(origin, process.env.FRONTEND_ORIGIN, IS_PRODUCTION)) {
+      res.status(403).json({error: 'This browser origin is not allowed.', status: 'ORIGIN_NOT_ALLOWED'});
+      return;
+    }
+    if (typeof origin === 'string' && origin.trim()) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Access-Control-Allow-Credentials', 'true');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Aevyra-File-Name, X-Aevyra-Mime-Type, X-Aevyra-Memory-Id, X-Aevyra-Trip-Id, X-Aevyra-Trip-Title, X-Aevyra-Header-Encoding');
+      res.setHeader('Access-Control-Allow-Methods', 'GET,POST,DELETE,OPTIONS');
+      res.setHeader('Vary', 'Origin');
+    }
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
+  app.get('/healthz', (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({status: 'ok', service: 'aevyra-backend'});
   });
   app.use('/api', apiRateLimiter);
   app.use(express.json({limit: '32kb'}));
@@ -1538,9 +1567,9 @@ async function startServer() {
     });
   }
 
-  const listener = app.listen(PORT, '127.0.0.1', () => {
+  const listener = app.listen(PORT, listenHost(IS_PRODUCTION), () => {
     const address = listener.address();
-    if (address && typeof address !== 'string') console.log('Aevyra server listening on http://127.0.0.1:' + address.port);
+    if (address && typeof address !== 'string') console.log(`Aevyra server listening on ${IS_PRODUCTION ? '0.0.0.0' : '127.0.0.1'}:${address.port}`);
   });
 }
 

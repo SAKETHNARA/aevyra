@@ -27,6 +27,7 @@ docs/STAGE_B_DATABASE_RELEASE_READINESS.md
 docs/STAGE_C_WEBSITE_RELEASE_READINESS.md
 docs/STAGE_D_GITHUB_RELEASE_READINESS.md
 docs/STAGE_D_PROJECT_RESTRUCTURING_REPORT.md
+docs/STAGE_E_DEPLOYMENT_READINESS.md
 
 # Future Android / Capacitor build outputs & signing secrets
 android/app/build/

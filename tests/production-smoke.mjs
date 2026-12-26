@@ -5,13 +5,14 @@ import {createInterface} from 'node:readline';
 
 const server = spawn(process.execPath, ['backend/src/server.ts'], {
   windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
-  env: {...process.env, PORT: '0', NODE_ENV: 'production', GROQ_API_KEY: '', VITE_SUPABASE_URL: '', SUPABASE_URL: ''},
+  env: {...process.env, PORT: '0', NODE_ENV: 'production', FRONTEND_ORIGIN: 'https://aevyra-avs.pages.dev', GROQ_API_KEY: '', VITE_SUPABASE_URL: '', SUPABASE_URL: ''},
 });
 const timer = setTimeout(() => server.kill(), 20000);
 try {
   let base;
   for await (const line of createInterface({input: server.stdout})) {
-    base = line.match(/http:\/\/127\.0\.0\.1:\d+/)?.[0];
+    const port = line.match(/(?:0\.0\.0\.0|127\.0\.0\.1):(\d+)/)?.[1];
+    if (port) base = `http://127.0.0.1:${port}`;
     if (base) break;
   }
   assert.ok(base, 'Production server did not start');
@@ -22,6 +23,15 @@ try {
     assert.match(await res.text(), /id="root"/);
     assert.equal(res.headers.get('x-frame-options'), 'DENY');
   }
+  const health = await fetch(base + '/healthz', {headers: {Origin: 'https://aevyra-avs.pages.dev'}});
+  assert.equal(health.status, 200);
+  assert.equal(health.headers.get('access-control-allow-origin'), 'https://aevyra-avs.pages.dev');
+  assert.equal((await health.json()).status, 'ok');
+  const preflight = await fetch(base + '/api/ai/chat', {method: 'OPTIONS', headers: {Origin: 'https://aevyra-avs.pages.dev', 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'authorization,content-type'}});
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get('access-control-allow-origin'), 'https://aevyra-avs.pages.dev');
+  const rejectedOrigin = await fetch(base + '/healthz', {headers: {Origin: 'https://unapproved.example'}});
+  assert.equal(rejectedOrigin.status, 403);
   for (const [path, status, body] of [
     ['/api/missing', 404], ['/api/ai/chat', 400, '{'], ['/api/ai/chat', 400, '{}'],
     ['/api/ai/chat', 503, '{"prompt":"Plan a trip to Jaipur"}'],
@@ -45,7 +55,7 @@ try {
     assert.equal(response.status, 200);
   }
   assert.ok(limited);
-  console.log('19 SPA shell requests, 7 local API checks and rate limiting passed');
+  console.log('19 SPA shell requests, health/CORS checks, 7 local API checks and rate limiting passed');
 } finally {
   clearTimeout(timer);
   if (server.exitCode === null) { const exit = once(server, 'exit'); server.kill(); await exit; }

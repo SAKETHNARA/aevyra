@@ -9,7 +9,7 @@ const ROOT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const FRONTEND_DIR = path.resolve(ROOT_DIR, 'frontend');
 
 export default defineConfig(({command}) => {
-  const publicEnvPrefixes = ['VITE_SUPABASE_', 'VITE_ADVANCED_COLLABORATION'];
+  const publicEnvPrefixes = ['VITE_SUPABASE_', 'VITE_ADVANCED_COLLABORATION', 'VITE_API_BASE_URL'];
   if (command === 'serve') {
     publicEnvPrefixes.push('VITE_GOOGLE_MAPS_', 'VITE_ENABLE_LIVE_MAPS');
   }

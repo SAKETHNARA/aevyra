@@ -1,4 +1,5 @@
 import {browserMapKey, browserMapId} from '../../services/maps/browserConfig';
+import {apiUrl} from '../../services/api/apiBaseUrl';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {sanitizeHttpUrl} from '../../utils/common';
 import {
@@ -1379,7 +1380,7 @@ function NearbyDiscoveryBridge({
       onAttractionUpdated({...current, liveBriefLoading: true});
 
       try {
-        const res = await fetch('/api/place-live-brief', {
+        const res = await fetch(apiUrl('/api/place-live-brief'), {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
           body: JSON.stringify({
@@ -2115,7 +2116,7 @@ export function GoogleMapsExploreView({
       );
 
       try {
-        const res = await fetch('/api/place-live-brief', {
+        const res = await fetch(apiUrl('/api/place-live-brief'), {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
           body: JSON.stringify({
@@ -2442,7 +2443,7 @@ export function GoogleMapsExploreView({
       let pending = inFlightRef.current[requestKey];
       if (!pending) {
         pending = (async () => {
-          const res = await fetch('/api/maps-grounding', {
+          const res = await fetch(apiUrl('/api/maps-grounding'), {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
             body: JSON.stringify({

@@ -1,3 +1,5 @@
+import {apiUrl} from '../api/apiBaseUrl';
+
 export interface DriveConnectionState {
   connected: boolean;
   configured: boolean;
@@ -12,7 +14,7 @@ function authHeaders(accessToken?: string): HeadersInit {
 
 export async function getDriveConnectionState(accessToken?: string): Promise<DriveConnectionState> {
   try {
-    const response = await fetch('/api/drive/status', {signal: AbortSignal.timeout(30000), headers: authHeaders(accessToken)});
+    const response = await fetch(apiUrl('/api/drive/status'), {signal: AbortSignal.timeout(30000), credentials: 'include', headers: authHeaders(accessToken)});
     if (!response.ok) throw new Error('Drive status unavailable');
     const payload = (await response.json()) as {configured?: boolean; connected?: boolean; folderName?: string | null; googleEmail?: string | null; message?: string};
     if (typeof payload.connected !== 'boolean' || typeof payload.configured !== 'boolean') throw new Error('Invalid connection state');
@@ -24,7 +26,7 @@ export async function getDriveConnectionState(accessToken?: string): Promise<Dri
 
 export async function beginDriveConnection(accessToken: string): Promise<{authorizationUrl?: string; error?: string}> {
   try {
-    const response = await fetch('/api/drive/oauth/start?redirect=/memories', {signal: AbortSignal.timeout(15000), headers: authHeaders(accessToken)});
+    const response = await fetch(apiUrl('/api/drive/oauth/start?redirect=/memories'), {signal: AbortSignal.timeout(15000), credentials: 'include', headers: authHeaders(accessToken)});
     const payload = await response.json();
     if (!response.ok || typeof payload.authorizationUrl !== 'string') return {error: 'Sign in again and check Drive configuration.'};
     const url = new URL(payload.authorizationUrl);
@@ -40,7 +42,8 @@ export interface DriveMediaRecord { memoryLocalId: string; driveFileId: string; 
 export function uploadDriveFile(params: {accessToken: string; file: File; tripId?: string; tripTitle?: string; memoryId: string; signal?: AbortSignal; onProgress?: (progress: DriveUploadProgress) => void}): Promise<{id: string; name: string}> {
   return new Promise((resolve, reject) => {
     const request = new XMLHttpRequest();
-    request.open('POST', '/api/drive/files/upload');
+    request.open('POST', apiUrl('/api/drive/files/upload'));
+    request.withCredentials = true;
     request.timeout = 180000;
     request.ontimeout = () => reject(new Error('Drive upload timed out. Check your files before retrying.'));
     request.setRequestHeader('X-Aevyra-Header-Encoding', 'percent');
@@ -71,7 +74,7 @@ export function uploadDriveFile(params: {accessToken: string; file: File; tripId
 export type DriveRevocationResult = 'confirmed' | 'unconfirmed';
 
 export async function disconnectDrive(accessToken: string): Promise<{revocation: DriveRevocationResult; metadataPreserved: boolean}> {
-  const response = await fetch('/api/drive/connection', {method: 'DELETE', signal: AbortSignal.timeout(30000), headers: authHeaders(accessToken)});
+  const response = await fetch(apiUrl('/api/drive/connection'), {method: 'DELETE', signal: AbortSignal.timeout(30000), credentials: 'include', headers: authHeaders(accessToken)});
   const payload = await response.json().catch(() => ({})) as {error?: string; revocation?: string; metadata?: string};
   if (!response.ok) throw new Error(payload.error || 'Unable to disconnect Google Drive.');
   return {
@@ -81,12 +84,12 @@ export async function disconnectDrive(accessToken: string): Promise<{revocation:
 }
 
 export async function deleteDriveFile(accessToken: string, driveFileId: string): Promise<void> {
-  const response = await fetch(`/api/drive/files/${encodeURIComponent(driveFileId)}`, {method: 'DELETE', signal: AbortSignal.timeout(30000), headers: authHeaders(accessToken)});
+  const response = await fetch(apiUrl(`/api/drive/files/${encodeURIComponent(driveFileId)}`), {method: 'DELETE', signal: AbortSignal.timeout(30000), credentials: 'include', headers: authHeaders(accessToken)});
   if (!response.ok) { const payload = await response.json().catch(() => ({})) as {error?: string}; throw new Error(payload.error || 'Unable to delete the Google Drive file.'); }
 }
 
 export async function listDriveMedia(accessToken: string): Promise<DriveMediaRecord[]> {
-  const response = await fetch('/api/drive/files', {signal: AbortSignal.timeout(30000), headers: authHeaders(accessToken)});
+  const response = await fetch(apiUrl('/api/drive/files'), {signal: AbortSignal.timeout(30000), credentials: 'include', headers: authHeaders(accessToken)});
   const payload = await response.json().catch(() => ({})) as {media?: Array<{memory_local_id?: string; drive_file_id?: string; file_name?: string; mime_type?: string; byte_size?: number; trip_local_id?: string | null}>; error?: string};
   if (!response.ok) throw new Error(payload.error || 'Unable to load Google Drive media.');
   if (!Array.isArray(payload.media)) throw new Error('Invalid Drive media response. Retry before deleting any files.');
@@ -94,7 +97,7 @@ export async function listDriveMedia(accessToken: string): Promise<DriveMediaRec
 }
 
 export async function downloadDriveFile(accessToken: string, driveFileId: string): Promise<Blob> {
-  const response = await fetch(`/api/drive/files/${encodeURIComponent(driveFileId)}`, {signal: AbortSignal.timeout(30000), headers: authHeaders(accessToken)});
+  const response = await fetch(apiUrl(`/api/drive/files/${encodeURIComponent(driveFileId)}`), {signal: AbortSignal.timeout(30000), credentials: 'include', headers: authHeaders(accessToken)});
   if (!response.ok) { const payload = await response.json().catch(() => ({})) as {error?: string}; throw new Error(payload.error || 'Unable to load the Google Drive file.'); }
   return response.blob();
 }

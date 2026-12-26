@@ -1,10 +1,11 @@
 import {validateAiItineraryDraft, type AiItineraryDraft} from '../../../../shared/aiResponseValidation';
+import {apiUrl} from '../api/apiBaseUrl';
 
 export interface AiRequestResult<T> {ok: boolean; provider: 'groq' | 'offline'; data?: T; text?: string; error?: string;}
 
 async function request<T>(prompt: string, mode: 'assistant' | 'itinerary'): Promise<AiRequestResult<T>> {
   try {
-    const response = await fetch('/api/ai/chat', {signal: AbortSignal.timeout(18000), method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({prompt: prompt.slice(0, 1800), mode})});
+    const response = await fetch(apiUrl('/api/ai/chat'), {signal: AbortSignal.timeout(18000), method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({prompt: prompt.slice(0, 1800), mode})});
     const payload = await response.json() as {structured?: T; text?: string; error?: string};
     if (!response.ok) return {ok: false, provider: 'offline', error: payload.error || 'Groq is unavailable.'};
     const data = mode === 'itinerary' ? validateAiItineraryDraft(payload.structured) : undefined;
