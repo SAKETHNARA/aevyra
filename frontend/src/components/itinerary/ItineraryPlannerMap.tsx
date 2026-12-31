@@ -22,10 +22,11 @@ import {
   Route,
   X,
 } from 'lucide-react';
-import {InteractiveMap} from '../maps/InteractiveMap';
+import {InteractiveMap, type InteractiveMapRouteLeg} from '../maps/InteractiveMap';
 import {useTheme} from '../../store/themeStore';
 import {safeExternalHttpUrl} from '../../utils/safeUrl';
 import {THEME_PALETTES} from '../../themes/palettes';
+import type {RouteLeg} from '../../../../shared/tripPlannerContracts';
 import type {PlacesLibMinimal} from '../../services/maps/nearbyAttractions';
 import type {RoutesLibLike} from '../../services/maps/placeDetailsService';
 import type {ItineraryActivity, ItineraryDay} from '../../types';
@@ -43,6 +44,7 @@ interface ItineraryPlannerMapProps {
   selectedActivityId: string | null;
   onSelectActivity: (activityId: string, dayNumber: number) => void;
   onViewPlaceInfo: (activity: ItineraryActivity) => void;
+  routeLegs?: RouteLeg[];
   onVerifyDayRoutes?: (routesLib: RoutesLibLike | null) => Promise<void> | void;
   onPlacesLibReady?: (placesLib: PlacesLibMinimal | null) => void;
   onRoutesLibReady?: (routesLib: RoutesLibLike | null) => void;
@@ -174,17 +176,40 @@ function StopAdvancedPin({
   );
 }
 
+function classifyPlannerLeg(
+  fromStop: PlannerMapStop,
+  toStop: PlannerMapStop,
+  explicitLegs?: RouteLeg[],
+): 'verified' | 'straight_line' | 'unverified' {
+  const matched = explicitLegs?.find(
+    (leg) => leg.fromStopId === fromStop.id && leg.toStopId === toStop.id,
+  );
+  if (matched) {
+    if (matched.mode === 'road' && !matched.isEstimate) return 'verified';
+    if (matched.mode === 'straight_line' || matched.source === 'haversine_estimate') return 'straight_line';
+    return 'unverified';
+  }
+  if (toStop.dayNumber === fromStop.dayNumber && toStop.activity.travelDataSource === 'verified_route') {
+    return 'verified';
+  }
+  return 'unverified';
+}
+
 function GoogleRouteViewportAndLine({
   stops,
+  classifiedLegs,
   selectedStop,
   strokeColor,
+  mutedStrokeColor,
   onRoutesReady,
   onPlacesReady,
   onApiUnavailable,
 }: {
   stops: PlannerMapStop[];
+  classifiedLegs: InteractiveMapRouteLeg[];
   selectedStop?: PlannerMapStop;
   strokeColor: string;
+  mutedStrokeColor: string;
   onRoutesReady: (lib: RoutesLibLike | null) => void;
   onPlacesReady?: (lib: PlacesLibMinimal | null) => void;
   onApiUnavailable: () => void;
@@ -195,10 +220,12 @@ function GoogleRouteViewportAndLine({
   const routesLib = useMapsLibrary('routes') as unknown as RoutesLibLike | null;
   const placesLib = useMapsLibrary('places') as unknown as PlacesLibMinimal | null;
   const status = useApiLoadingStatus();
-  const polylineRef = useRef<{
-    setMap: (m: unknown) => void;
-    setOptions: (o: Record<string, unknown>) => void;
-  } | null>(null);
+  const polylinesRef = useRef<
+    Array<{
+      setMap: (m: unknown) => void;
+      setOptions: (o: Record<string, unknown>) => void;
+    }>
+  >([]);
 
   useEffect(() => {
     onRoutesReady(routesLib ?? null);
@@ -237,37 +264,47 @@ function GoogleRouteViewportAndLine({
   }, [map, coreLib, stops, selectedStop]);
 
   useEffect(() => {
-    if (!map || !mapsLib?.Polyline) return;
-    if (stops.length < 2) {
-      if (polylineRef.current) polylineRef.current.setMap(null);
-      return;
-    }
+    polylinesRef.current.forEach((poly) => poly.setMap(null));
+    polylinesRef.current = [];
+    if (!map || !mapsLib?.Polyline || stops.length < 2) return;
 
-    const path = stops.map((s) => s.activity.coordinates);
-    if (!polylineRef.current) {
-      polylineRef.current = new mapsLib.Polyline({
-        map,
-        path,
-        geodesic: true,
-        strokeColor,
-        strokeOpacity: 0.82,
-        strokeWeight: 3,
-      });
-    } else {
-      polylineRef.current.setOptions({
-        map,
-        path,
-        strokeColor,
-      });
-    }
+    const byId = new Map(stops.map((s) => [s.id, s]));
+    polylinesRef.current = classifiedLegs
+      .map((leg) => {
+        const from = byId.get(leg.fromId);
+        const to = byId.get(leg.toId);
+        if (!from || !to) return null;
+        const isVerified = leg.kind === 'verified';
+        const isStraight = leg.kind === 'straight_line';
+        return new mapsLib.Polyline({
+          map,
+          path: [from.activity.coordinates, to.activity.coordinates],
+          geodesic: true,
+          strokeColor: isVerified || isStraight ? strokeColor : mutedStrokeColor,
+          strokeOpacity: isVerified ? 0.9 : isStraight ? 0.65 : 0.45,
+          strokeWeight: isVerified ? 3.5 : 2.5,
+          icons: isVerified
+            ? undefined
+            : [
+                {
+                  icon: {
+                    path: 'M 0,-1 0,1',
+                    strokeOpacity: 1,
+                    scale: isStraight ? 3 : 2,
+                  },
+                  offset: '0',
+                  repeat: isStraight ? '14px' : '10px',
+                },
+              ],
+        });
+      })
+      .filter((p): p is NonNullable<typeof p> => p !== null);
 
     return () => {
-      if (polylineRef.current) {
-        polylineRef.current.setMap(null);
-        polylineRef.current = null;
-      }
+      polylinesRef.current.forEach((poly) => poly.setMap(null));
+      polylinesRef.current = [];
     };
-  }, [map, mapsLib, stops, strokeColor]);
+  }, [map, mapsLib, stops, classifiedLegs, strokeColor, mutedStrokeColor]);
 
   return null;
 }
@@ -278,6 +315,7 @@ export function ItineraryPlannerMap({
   selectedActivityId,
   onSelectActivity,
   onViewPlaceInfo,
+  routeLegs,
   onVerifyDayRoutes,
   onPlacesLibReady,
   onRoutesLibReady,
@@ -326,10 +364,34 @@ export function ItineraryPlannerMap({
   );
 
   const activePalette = THEME_PALETTES[prefs.palette] ?? THEME_PALETTES.imperial;
+  const activeVars = resolvedDark ? activePalette.dark : activePalette.light;
   const pinBg = activePalette.dark.primary;
   const pinSelectedBg = activePalette.dark.primaryLight;
   const pinBorder = resolvedDark ? activePalette.dark.bgCanvas : activePalette.light.bgCanvas;
   const pinGlyph = activePalette.dark.textOnGold;
+  const mutedStrokeColor = activeVars['--text-muted'] || '#64748b';
+
+  const classifiedLegs = useMemo<InteractiveMapRouteLeg[]>(() => {
+    if (stops.length < 2) return [];
+    return stops.slice(1).map((toStop, idx) => {
+      const fromStop = stops[idx];
+      return {
+        fromId: fromStop.id,
+        toId: toStop.id,
+        kind: classifyPlannerLeg(fromStop, toStop, routeLegs),
+      };
+    });
+  }, [stops, routeLegs]);
+
+  const legCounts = useMemo(() => {
+    return classifiedLegs.reduce(
+      (acc, leg) => {
+        acc[leg.kind] += 1;
+        return acc;
+      },
+      {verified: 0, straight_line: 0, unverified: 0},
+    );
+  }, [classifiedLegs]);
 
   const useGoogle = Boolean(apiKey) && engine === 'google' && !googleFailed;
 
@@ -440,8 +502,10 @@ export function ItineraryPlannerMap({
           >
             <GoogleRouteViewportAndLine
               stops={stops}
+              classifiedLegs={classifiedLegs}
               selectedStop={selectedStop}
               strokeColor={pinBg}
+              mutedStrokeColor={mutedStrokeColor}
               onRoutesReady={(lib) => {
                 routesLibRef.current = lib;
                 onRoutesLibReady?.(lib);
@@ -501,16 +565,38 @@ export function ItineraryPlannerMap({
               if (found) onSelectActivity(found.id, found.dayNumber);
             }}
             showRouteLine
+            routeLegs={classifiedLegs}
             heightClass={heightClass}
           />
           {!apiKey && (
             <p className="text-[11px] text-[var(--text-muted)] flex items-center gap-1.5 px-1">
               <Compass className="w-3 h-3 text-[var(--accent-text)] shrink-0" aria-hidden="true" />
               <span>
-                Curated vector route preview · itinerary stops and route order remain available.
+                Zero-cost vector route preview · straight-line and unverified legs are not road ETAs.
               </span>
             </p>
           )}
+        </div>
+      )}
+
+      {/* Explicit Route Leg Legend */}
+      {classifiedLegs.length > 0 && (
+        <div
+          data-testid="planner-route-leg-legend"
+          className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl aevyra-glass-inner px-3 py-2 text-[11px] text-[var(--text-secondary)] font-mono-tabular"
+        >
+          <span className="inline-flex items-center gap-1.5">
+            <span className="inline-block w-5 h-0.5 bg-[var(--primary)]" aria-hidden="true" />
+            <span>Verified road ({legCounts.verified})</span>
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="inline-block w-5 border-t-2 border-dashed border-[var(--primary)]" aria-hidden="true" />
+            <span>Straight-line est. ({legCounts.straight_line})</span>
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="inline-block w-5 border-t-2 border-dotted border-[var(--text-muted)]" aria-hidden="true" />
+            <span>Unverified ({legCounts.unverified})</span>
+          </span>
         </div>
       )}
 

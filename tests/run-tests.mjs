@@ -22,6 +22,20 @@ const testFiles = [
   resolve(projectRoot, 'tests/regression/dynamic-explore.test.ts'),
   resolve(projectRoot, 'tests/regression/stage-d-restructuring.test.ts'),
   resolve(projectRoot, 'tests/regression/stage-e-deployment.test.ts'),
+  resolve(projectRoot, 'tests/regression/stage-f2-map.test.ts'),
+  resolve(projectRoot, 'tests/regression/stage-f3-destination-search.test.ts'),
+  resolve(projectRoot, 'tests/regression/stage-f4-nearby-attractions.test.ts'),
+  resolve(projectRoot, 'tests/regression/f5-stage1-contracts.test.ts'),
+  resolve(projectRoot, 'tests/regression/f5-stage2-trip-discovery.test.ts'),
+  resolve(projectRoot, 'tests/regression/f5-stage3-grounded-itinerary.test.ts'),
+  resolve(projectRoot, 'tests/regression/f5-stage4-itinerary-scheduling.test.ts'),
+  resolve(projectRoot, 'tests/regression/f5-stage5-trip-budget-estimator.test.ts'),
+  resolve(projectRoot, 'tests/regression/f5-stage6-planner-ui.test.ts'),
+  resolve(projectRoot, 'tests/regression/f5-stage8-failure-modes.test.ts'),
+  resolve(projectRoot, 'tests/regression/demo-trip-deletion.test.ts'),
+  resolve(projectRoot, 'tests/regression/guided-trip-wizard.test.ts'),
+  resolve(projectRoot, 'tests/regression/surprise-me-budget-fit.test.ts'),
+  resolve(projectRoot, 'tests/regression/explore-universal-discovery.test.ts'),
 ];
 const outputDir = await mkdtemp(join(tmpdir(), 'aevyra-phase37-tests-'));
 

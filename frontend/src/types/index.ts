@@ -409,9 +409,16 @@ export interface NearbyAttraction {
   goodForChildren?: boolean;
   wheelchairAccessible?: boolean;
   googleMapsUrl: string;
+  externalMapUrl?: string;
+  externalMapLabel?: string;
   websiteUrl?: string;
   nationalPhoneNumber?: string;
-  source: 'google_places' | 'curated_demo';
+  source: 'google_places' | 'osm' | 'curated_demo';
+  sourceAttribution?: string;
+  osmType?: 'node' | 'way' | 'relation';
+  osmId?: string;
+  alternativeName?: string;
+  subcategory?: string;
   detailsLoaded?: boolean;
   liveOverview?: string;
   liveTimings?: string;
@@ -439,6 +446,7 @@ export interface NearbyFilterState {
 
 export type PlaceDataOrigin =
   | 'google_places'
+  | 'osm'
   | 'curated_demo'
   | 'itinerary_stop'
   | 'saved_reference';
@@ -566,6 +574,8 @@ export interface PlaceInfoSubject {
   websiteUrl?: string;
   nationalPhoneNumber?: string;
   googleMapsUrl: string;
+  externalMapUrl?: string;
+  externalMapLabel?: string;
   shortDescription?: string;
   historicalSignificance?: string;
   editorialSummary?: string;
@@ -761,6 +771,11 @@ export interface SurpriseRecommendationItem {
   seasonAlignment: 'ideal' | 'shoulder' | 'off_season' | 'flexible';
   source: 'deterministic_catalog' | 'gemini_server_api';
   sourceLabel: string;
+  matchTier?: 'exact' | 'budget_fit_adapted';
+  adjustedDays?: number;
+  requestedDays?: number;
+  adjustmentLabel?: string;
+  isEstimate?: boolean;
 }
 
 export interface SurpriseConstraintFailure {
@@ -772,8 +787,10 @@ export interface SurpriseConstraintFailure {
 
 export interface SurpriseRecommendationResult {
   status: 'matched' | 'no_match';
+  matchTier?: 'exact' | 'budget_fit_adapted' | 'none';
   primary: SurpriseRecommendationItem | null;
   alternatives: SurpriseRecommendationItem[];
+  budgetFitSuggestions?: SurpriseRecommendationItem[];
   totalEligibleCount: number;
   failures: SurpriseConstraintFailure[];
   providerId: string;

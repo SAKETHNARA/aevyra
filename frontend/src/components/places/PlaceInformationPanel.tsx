@@ -293,6 +293,8 @@ export function PlaceInformationPanel({
   const saved = isSaved(canonicalSavedId);
   const visited = isVisited(canonicalSavedId);
   const inItinerary = isStopInItinerary(subject.id, subject.name);
+  const externalMapUrl = subject.externalMapUrl ?? subject.googleMapsUrl;
+  const externalMapLabel = subject.externalMapLabel ?? 'Google Maps';
 
   const snapshotPayload = useMemo(
     () => ({
@@ -805,15 +807,15 @@ export function PlaceInformationPanel({
               <span>Directions</span>
             </a>
 
-            {safeExternalHttpUrl(subject.googleMapsUrl) && (
+            {safeExternalHttpUrl(externalMapUrl) && (
               <a
-                href={safeExternalHttpUrl(subject.googleMapsUrl)}
+                href={safeExternalHttpUrl(externalMapUrl)}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="min-h-[44px] px-3 py-1.5 rounded-full aevyra-glass-inner hover:border-[var(--glass-border-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] text-xs font-medium text-[var(--text-primary)] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
               >
                 <ExternalLink className="w-3.5 h-3.5 text-[var(--accent-text)]" aria-hidden="true" />
-                <span>Google Maps</span>
+                <span>{externalMapLabel}</span>
               </a>
             )}
 
@@ -1713,14 +1715,14 @@ export function PlaceInformationPanel({
                     </p>
                   )}
                 </div>
-                {safeExternalHttpUrl(subject.googleMapsUrl) && (
+                {safeExternalHttpUrl(externalMapUrl) && (
                   <a
-                    href={safeExternalHttpUrl(subject.googleMapsUrl)}
+                    href={safeExternalHttpUrl(externalMapUrl)}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="min-h-[44px] px-4 py-1.5 rounded-full aevyra-glass-gold text-xs font-semibold text-[var(--text-primary)] inline-flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
                   >
-                    <span>View on Google Maps</span>
+                    <span>View on {externalMapLabel}</span>
                     <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
                   </a>
                 )}

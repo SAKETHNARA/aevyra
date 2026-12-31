@@ -324,7 +324,7 @@ export function NearbyAttractionCard({
             target="_blank"
             rel="noopener noreferrer"
             onClick={(e) => e.stopPropagation()}
-            aria-label={`Get Google Maps directions to ${attraction.name}`}
+            aria-label={`Get directions to ${attraction.name}`}
             title="Directions"
             className="min-h-[44px] min-w-[44px] px-2.5 py-1.5 rounded-xl aevyra-glass-inner hover:border-[var(--glass-border-strong)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] text-xs font-medium text-[var(--text-primary)] inline-flex items-center justify-center gap-1 transition-colors"
           >

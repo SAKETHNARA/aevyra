@@ -55,6 +55,10 @@ interface NearbyFiltersBarProps {
   onChangeFilters: (updater: (prev: NearbyFilterState) => NearbyFilterState) => void;
   onResetFilters: () => void;
   onRequestGps: () => void;
+  sourceLabel?: string;
+  onDiscover?: () => void;
+  discoveryLoading?: boolean;
+  discoveryMessage?: string | null;
 }
 
 const CATEGORY_ICONS: Record<NearbyCategoryId, React.ComponentType<{className?: string; 'aria-hidden'?: boolean}>> = {
@@ -89,6 +93,10 @@ export function NearbyFiltersBar({
   onChangeFilters,
   onResetFilters,
   onRequestGps,
+  sourceLabel = 'Nearby Attractions Explorer',
+  onDiscover,
+  discoveryLoading = false,
+  discoveryMessage = null,
 }: NearbyFiltersBarProps) {
   const {prefs} = useTheme();
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -148,7 +156,7 @@ export function NearbyFiltersBar({
         <div className="min-w-0 space-y-0.5">
           <p className="text-xs font-medium text-[var(--accent-text)] flex items-center gap-1.5">
             <Compass className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span>Nearby Attractions Explorer</span>
+            <span>{sourceLabel}</span>
           </p>
           <h2 className="font-display text-xl sm:text-2xl font-semibold text-[var(--text-primary)] truncate">
             Around {anchor.name}
@@ -170,6 +178,17 @@ export function NearbyFiltersBar({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {onDiscover && (
+            <button
+              type="button"
+              onClick={onDiscover}
+              disabled={discoveryLoading}
+              className="min-h-[44px] px-4 py-2 rounded-full aevyra-gold-btn focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-60"
+            >
+              {discoveryLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> : <Compass className="w-3.5 h-3.5" aria-hidden="true" />}
+              <span>{discoveryLoading ? 'Discovering...' : 'Discover Nearby'}</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={onRequestGps}
@@ -212,6 +231,12 @@ export function NearbyFiltersBar({
           className="text-xs text-[var(--text-secondary)] px-3.5 py-2.5 rounded-xl aevyra-glass-inner"
         >
           {gpsMessage}
+        </p>
+      )}
+
+      {discoveryMessage && (
+        <p role="status" className="text-xs text-[var(--text-secondary)] px-3.5 py-2.5 rounded-xl aevyra-glass-inner">
+          {discoveryMessage}
         </p>
       )}
 

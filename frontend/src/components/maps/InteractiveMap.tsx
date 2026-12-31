@@ -4,11 +4,18 @@ import {Compass, MapPin, Minus, Plus, RotateCcw} from 'lucide-react';
 import {getActiveMapProvider, type MapMarker} from '../../services/maps/mapProvider';
 import {MOTION_EASE, useMotionTier} from '../../motion';
 
+export interface InteractiveMapRouteLeg {
+  fromId: string;
+  toId: string;
+  kind: 'verified' | 'straight_line' | 'unverified';
+}
+
 interface InteractiveMapProps {
   markers: MapMarker[];
   selectedId?: string | null;
   onSelectMarker?: (id: string) => void;
   showRouteLine?: boolean;
+  routeLegs?: InteractiveMapRouteLeg[];
   heightClass?: string;
 }
 
@@ -24,6 +31,7 @@ export function InteractiveMap({
   selectedId,
   onSelectMarker,
   showRouteLine = false,
+  routeLegs,
   heightClass = 'h-[420px] lg:h-[620px]',
 }: InteractiveMapProps) {
   const provider = useMemo(() => getActiveMapProvider(), []);
@@ -45,12 +53,38 @@ export function InteractiveMap({
     [projectedMarkers, selectedId],
   );
 
-  const routePath = useMemo(() => {
-    if (!showRouteLine || projectedMarkers.length < 2) return '';
-    return projectedMarkers
-      .map((m, idx) => `${idx === 0 ? 'M' : 'L'} ${m.x} ${m.y}`)
-      .join(' ');
-  }, [projectedMarkers, showRouteLine]);
+  const renderedLegSegments = useMemo(() => {
+    if (!showRouteLine || projectedMarkers.length < 2) return [];
+    const byId = new Map(projectedMarkers.map((m) => [m.id, m]));
+    if (routeLegs && routeLegs.length > 0) {
+      return routeLegs
+        .map((leg) => {
+          const from = byId.get(leg.fromId);
+          const to = byId.get(leg.toId);
+          if (!from || !to) return null;
+          return {
+            key: `${leg.fromId}->${leg.toId}`,
+            x1: from.x,
+            y1: from.y,
+            x2: to.x,
+            y2: to.y,
+            kind: leg.kind,
+          };
+        })
+        .filter((item): item is NonNullable<typeof item> => item !== null);
+    }
+    return projectedMarkers.slice(1).map((to, idx) => {
+      const from = projectedMarkers[idx];
+      return {
+        key: `${from.id}->${to.id}`,
+        x1: from.x,
+        y1: from.y,
+        x2: to.x,
+        y2: to.y,
+        kind: 'unverified' as const,
+      };
+    });
+  }, [projectedMarkers, routeLegs, showRouteLine]);
 
   return (
     <div
@@ -160,25 +194,29 @@ export function InteractiveMap({
             strokeDasharray="4 4"
           />
 
-          {/* Progressive route polyline drawing on actual route geometry */}
-          {routePath && (
-            <motion.path
-              key={routePath}
-              d={routePath}
-              fill="none"
-              stroke="url(#aevyraMapRouteAccent)"
-              strokeWidth="2.6"
-              strokeDasharray="6 4"
+          {/* Progressive route segments distinguishing verified road vs straight-line/unverified legs */}
+          {renderedLegSegments.map((seg) => (
+            <motion.line
+              key={seg.key}
+              x1={seg.x1}
+              y1={seg.y1}
+              x2={seg.x2}
+              y2={seg.y2}
+              stroke={seg.kind === 'verified' ? 'url(#aevyraMapRouteAccent)' : seg.kind === 'straight_line' ? 'var(--primary)' : 'var(--text-muted)'}
+              strokeWidth={seg.kind === 'verified' ? '3' : '2.2'}
+              strokeDasharray={seg.kind === 'verified' ? undefined : seg.kind === 'straight_line' ? '6 4' : '2 5'}
+              strokeOpacity={seg.kind === 'unverified' ? 0.72 : 0.92}
               strokeLinecap="round"
+              data-route-leg-kind={seg.kind}
               initial={isReduced ? false : {pathLength: 0, opacity: 0.35}}
-              animate={{pathLength: 1, opacity: 1}}
+              animate={{pathLength: 1, opacity: seg.kind === 'unverified' ? 0.72 : 0.92}}
               transition={
                 isReduced
                   ? {duration: 0}
                   : {duration: isLightweight ? 0.42 : 0.68, ease: MOTION_EASE.outExpo}
               }
             />
-          )}
+          ))}
 
           {/* Destination markers */}
           {projectedMarkers.map((m) => {

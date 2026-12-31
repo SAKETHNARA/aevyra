@@ -27,6 +27,14 @@ try {
   assert.equal(health.status, 200);
   assert.equal(health.headers.get('access-control-allow-origin'), 'https://aevyra-avs.pages.dev');
   assert.equal((await health.json()).status, 'ok');
+  const invalidDestinationSearch = await fetch(base + '/api/places/search?q=x', {headers: {Origin: 'https://aevyra-avs.pages.dev'}});
+  assert.equal(invalidDestinationSearch.status, 400);
+  assert.equal((await invalidDestinationSearch.json()).status, 'INVALID_QUERY');
+  assert.equal(invalidDestinationSearch.headers.get('cache-control'), 'no-store');
+  const invalidNearby = await fetch(base + '/api/places/nearby?lat=91&lon=78.94&radius=25', {headers: {Origin: 'https://aevyra-avs.pages.dev'}});
+  assert.equal(invalidNearby.status, 400);
+  assert.equal((await invalidNearby.json()).status, 'INVALID_QUERY');
+  assert.equal(invalidNearby.headers.get('cache-control'), 'no-store');
   const preflight = await fetch(base + '/api/ai/chat', {method: 'OPTIONS', headers: {Origin: 'https://aevyra-avs.pages.dev', 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'authorization,content-type'}});
   assert.equal(preflight.status, 204);
   assert.equal(preflight.headers.get('access-control-allow-origin'), 'https://aevyra-avs.pages.dev');
@@ -55,7 +63,7 @@ try {
     assert.equal(response.status, 200);
   }
   assert.ok(limited);
-  console.log('19 SPA shell requests, health/CORS checks, 7 local API checks and rate limiting passed');
+  console.log('19 SPA shell requests, health/CORS checks, 8 local API checks and rate limiting passed');
 } finally {
   clearTimeout(timer);
   if (server.exitCode === null) { const exit = once(server, 'exit'); server.kill(); await exit; }

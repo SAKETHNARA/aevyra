@@ -81,6 +81,7 @@ export function AddToItineraryModal() {
   const [duplicateMode, setDuplicateMode] = useState<'add_new' | 'move_existing'>('add_new');
   const [moveTargetMatch, setMoveTargetMatch] = useState<DuplicateItineraryMatch | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const dialogRef = useRef<HTMLDivElement>(null);
 
   // Determine active target trip object when mode is draft or existing
@@ -139,6 +140,7 @@ export function AddToItineraryModal() {
     setDuplicateMode('add_new');
     setMoveTargetMatch(null);
     setFormError(null);
+    setIsSubmitting(false);
   }, [modalCandidate]);
 
   // Re-suggest an open slot when user switches target trip or day
@@ -248,7 +250,7 @@ export function AddToItineraryModal() {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!modalCandidate) return;
+    if (!modalCandidate || isSubmitting) return;
     if (parseTimeToMinutes(arrivalTime) === null) {
       setFormError('Please select a valid arrival time.');
       return;
@@ -286,6 +288,7 @@ export function AddToItineraryModal() {
     }
 
     setFormError(null);
+    setIsSubmitting(true);
     executeAddToItinerary({
       candidate: modalCandidate,
       targetMode,
@@ -326,7 +329,7 @@ export function AddToItineraryModal() {
             animate={{opacity: 1}}
             exit={{opacity: 0}}
             transition={{duration: prefs.reducedMotion ? 0 : 0.2}}
-            className="fixed inset-0 bg-slate-950/60 backdrop-blur-sm"
+        className="fixed inset-0 bg-slate-950/60"
             onClick={closeAddToItineraryModal}
             aria-hidden="true"
           />

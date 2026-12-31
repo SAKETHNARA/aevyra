@@ -623,6 +623,7 @@ export interface NearbyDiscoveryResult {
 }
 
 const discoveryCache = new Map<string, NearbyDiscoveryResult>();
+const discoveryInFlight = new Map<string, Promise<NearbyDiscoveryResult>>();
 
 export function buildNearbyCacheKey(
   lat: number,
@@ -633,7 +634,7 @@ export function buildNearbyCacheKey(
   return `${lat.toFixed(3)}|${lng.toFixed(3)}|${radiusKm}|${category}`;
 }
 
-export async function discoverNearbyAttractions(params: {
+async function discoverNearbyAttractionsUncached(params: {
   placesLib: PlacesLibMinimal;
   anchor: NearbyAnchor;
   radiusKm: number;
@@ -782,6 +783,31 @@ export async function discoverNearbyAttractions(params: {
   return result;
 }
 
+export async function discoverNearbyAttractions(params: {
+  placesLib: PlacesLibMinimal;
+  anchor: NearbyAnchor;
+  radiusKm: number;
+  category: NearbyCategoryId;
+  forceRefresh?: boolean;
+}): Promise<NearbyDiscoveryResult> {
+  const cacheKey = buildNearbyCacheKey(params.anchor.lat, params.anchor.lng, params.radiusKm, params.category);
+  if (!params.forceRefresh && discoveryCache.has(cacheKey)) {
+    return discoveryCache.get(cacheKey)!;
+  }
+  const existing = discoveryInFlight.get(cacheKey);
+  if (existing) return existing;
+
+  const pending = discoverNearbyAttractionsUncached(params);
+  discoveryInFlight.set(cacheKey, pending);
+  try {
+    return await pending;
+  } finally {
+    if (discoveryInFlight.get(cacheKey) === pending) {
+      discoveryInFlight.delete(cacheKey);
+    }
+  }
+}
+
 export function isMustVisitAttraction(item: NearbyAttraction): boolean {
   return (
     typeof item.rating === 'number' &&
@@ -839,6 +865,9 @@ export function applyNearbyFilters(
   filters: NearbyFilterState,
 ): NearbyAttraction[] {
   const filtered = items.filter((item) => {
+    if (filters.category !== 'all' && !item.matchedCategories.includes(filters.category)) {
+      return false;
+    }
     if (filters.maxDistanceKm !== null && item.distanceKm > filters.maxDistanceKm) {
       return false;
     }

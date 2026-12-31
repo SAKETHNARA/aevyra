@@ -47,6 +47,12 @@ import {
   CustomInsertModal,
 } from '../components/itinerary/ItineraryBuilderModals';
 import {ItineraryPlannerMap} from '../components/itinerary/ItineraryPlannerMap';
+import {GroundedPlannerPanel} from '../components/itinerary/GroundedPlannerPanel';
+import type {
+  Itinerary as Stage1Itinerary,
+  PlaceCandidate as Stage1PlaceCandidate,
+  RouteLeg as Stage1RouteLeg,
+} from '../../../shared/tripPlannerContracts';
 import {
   ItineraryTripSummaryBar,
   type BuilderViewMode,
@@ -278,6 +284,12 @@ export function PlanTripPage() {
   const [selectedActivityId, setSelectedActivityId] = useState<string | null>(null);
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
   const [collapsedTimelineDays, setCollapsedTimelineDays] = useState<Record<number, boolean>>({});
+  const [groundedRoutePreview, setGroundedRoutePreview] = useState<{
+    activeDayIndex: number;
+    itinerary: Stage1Itinerary;
+    candidates: Stage1PlaceCandidate[];
+    routeLegs: Stage1RouteLeg[];
+  } | null>(null);
 
   // Truthful schedule processing overlay state (optimize / regenerate / route verify)
   const [processingState, setProcessingState] = useState<ScheduleProcessingState | null>(null);
@@ -358,7 +370,78 @@ export function PlanTripPage() {
     [itineraryDays, activeDay],
   );
 
-  const summary = useMemo(() => analyzeTripSchedule(activeTrip), [activeTrip]);
+  const mapPreviewData = useMemo(() => {
+    if (!groundedRoutePreview) {
+      return {
+        activeDay: currentDayData,
+        allDays: itineraryDays,
+        routeLegs: undefined as Stage1RouteLeg[] | undefined,
+      };
+    }
+    const candidateById = new Map(groundedRoutePreview.candidates.map((c) => [c.id, c]));
+    const stopById = new Map(groundedRoutePreview.itinerary.stops.map((s) => [s.id, s]));
+    const allDays = groundedRoutePreview.itinerary.days.map((day) => ({
+      id: `grounded-day-${day.dayIndex}`,
+      dayNumber: day.dayIndex,
+      title: day.title,
+      destinationName: groundedRoutePreview.itinerary.title,
+      activities: day.stopIds
+        .map((id) => stopById.get(id))
+        .filter((s): s is NonNullable<typeof s> => Boolean(s))
+        .map((stop) => {
+          const candidate = stop.placeCandidateId ? candidateById.get(stop.placeCandidateId) : undefined;
+          return {
+            id: stop.id,
+            placeId: stop.placeCandidateId ?? undefined,
+            title: stop.name,
+            location: candidate?.attribution ?? 'Unverified location',
+            arrivalTime: stop.timeWindow?.start ?? '08:00',
+            departureTime: stop.timeWindow?.end ?? '09:30',
+            durationMinutes: stop.visitDurationMin,
+            estimatedExpenseInr: candidate?.estimatedTicketInr ?? 0,
+            category: candidate?.category ?? stop.provenance,
+            notes: stop.notes.join(' '),
+            coordinates: {
+              lat: candidate?.lat ?? 20.5937,
+              lng: candidate?.lon ?? 78.9629,
+            },
+          };
+        }),
+    }));
+    const activePreviewDay =
+      allDays.find((d) => d.dayNumber === groundedRoutePreview.activeDayIndex) ?? allDays[0];
+    return {
+      activeDay: activePreviewDay,
+      allDays,
+      routeLegs: groundedRoutePreview.routeLegs,
+    };
+  }, [groundedRoutePreview, currentDayData, itineraryDays]);
+
+  const summary = useMemo(
+    () =>
+      activeTrip
+        ? analyzeTripSchedule(activeTrip)
+        : {
+            dayCount: 0,
+            totalActivities: 0,
+            completedCount: 0,
+            lockedCount: 0,
+            mandatoryCount: 0,
+            totalEstimatedInr: 0,
+            budgetInr: form.totalBudgetInr,
+            budgetDeltaInr: 0,
+            budgetOverrun: false,
+            plannedVisitMinutes: 0,
+            remainingFreeMinutes: 0,
+            verifiedTravelKm: null,
+            verifiedTravelMinutes: null,
+            verifiedLegs: 0,
+            totalLegs: 0,
+            issues: [],
+            dayStats: {},
+          },
+    [activeTrip, form.totalBudgetInr],
+  );
 
   const heroDestination: Destination = useMemo(() => {
     for (const destName of form.destinations) {
@@ -375,7 +458,7 @@ export function PlanTripPage() {
   }, [form.destinations, activeTrip?.title, activeTrip?.routeLabel]);
 
   // Connected Intelligent Travel Budget Simulator projection for the active trip (zero duplication)
-  const tripBudgetState = getTripBudgetState(activeTrip.id);
+  const tripBudgetState = getTripBudgetState(activeTrip?.id ?? 'empty-draft');
   const tripBudgetSim = useMemo(
     () => simulateTripBudget(tripBudgetState.config),
     [tripBudgetState.config],
@@ -616,10 +699,10 @@ export function PlanTripPage() {
         setErrors(['AI draft duration did not match your dates. Your plan is unchanged.']);
         return;
       }
-      const known = analyzeTripSchedule({...activeTrip, budgetInr: form.totalBudgetInr});
+      const known = activeTrip ? analyzeTripSchedule({...activeTrip, budgetInr: form.totalBudgetInr}) : null;
       setConfirmDialog({
         title: 'AI ideas · prices unavailable',
-        message: (known.budgetOverrun ? 'Current activity estimates exceed the group budget. ' : '') +
+        message: (known?.budgetOverrun ? 'Current activity estimates exceed the group budget. ' : '') +
           'These suggestions have no verified costs or hours. Check them before adding stops manually. ' +
           days.map(d => 'Day ' + d.dayNumber + ': ' + d.activities.map(a => a.title).join(', ')).join(' · '),
         confirmLabel: 'Keep my itinerary', onConfirm: () => setConfirmDialog(null),
@@ -1282,7 +1365,7 @@ export function PlanTripPage() {
 
         {/* Animated Split-Screen Trip Planning Studio */}
         <AnimatePresence initial={false}>
-          {showTripSettings && (
+          {showTripSettings && activeTrip && (
             <TripPlanningStudio
               form={form}
               setForm={setForm}
@@ -1312,44 +1395,46 @@ export function PlanTripPage() {
         </AnimatePresence>
 
         {/* Cinematic Itinerary Overview, View Switcher, Undo/Redo, Save & Schedule Alerts */}
-        <ItineraryTripSummaryBar
-          trip={activeTrip}
-          summary={summary}
-          viewMode={viewMode}
-          onChangeViewMode={(next) => {
-            setViewMode(next);
-            if (next === 'map') setMobilePane('map');
-          }}
-          canUndo={canUndo}
-          canRedo={canRedo}
-          onUndo={undo}
-          onRedo={redo}
-          hasUnsavedChanges={hasUnsavedChanges}
-          lastSavedAt={lastSavedAt}
-          onSaveTrip={() => {
-            const result = saveTripChanges(activeTrip.id);
-            setStatusBanner(result === 'failed' ? 'Device save failed. Check browser storage before leaving.'
-              : result === 'syncing' ? 'Saved locally; syncing to cloud…' : 'Saved on this device.');
-          }}
-          showTripSettings={showTripSettings}
-          onToggleTripSettings={() => setShowTripSettings((v) => !v)}
-          onJumpToDay={(dayNum, actId) => {
-            setActiveDay(dayNum);
-            if (actId) setSelectedActivityId(actId);
-            if (viewMode === 'map') setViewMode('day');
-            setMobilePane('itinerary');
-          }}
-          onOptimizeTrip={handleOptimizeTrip}
-          journeyState={activeJourneySessionForTrip?.state}
-          onStartJourney={() => {
-            if (!activeTrip) return;
-            navigate(`/journey/${encodeURIComponent(activeTrip.id)}`);
-          }}
-          onOpenDestinationGuide={(dest) => openPlaceInfo(placeFromCuratedDestination(dest))}
-          statusBanner={statusBanner}
-        />
+        {activeTrip && (
+          <ItineraryTripSummaryBar
+            trip={activeTrip}
+            summary={summary}
+            viewMode={viewMode}
+            onChangeViewMode={(next) => {
+              setViewMode(next);
+              if (next === 'map') setMobilePane('map');
+            }}
+            canUndo={canUndo}
+            canRedo={canRedo}
+            onUndo={undo}
+            onRedo={redo}
+            hasUnsavedChanges={hasUnsavedChanges}
+            lastSavedAt={lastSavedAt}
+            onSaveTrip={() => {
+              const result = saveTripChanges(activeTrip.id);
+              setStatusBanner(result === 'failed' ? 'Device save failed. Check browser storage before leaving.'
+                : result === 'syncing' ? 'Saved locally; syncing to cloud…' : 'Saved on this device.');
+            }}
+            showTripSettings={showTripSettings}
+            onToggleTripSettings={() => setShowTripSettings((v) => !v)}
+            onJumpToDay={(dayNum, actId) => {
+              setActiveDay(dayNum);
+              if (actId) setSelectedActivityId(actId);
+              if (viewMode === 'map') setViewMode('day');
+              setMobilePane('itinerary');
+            }}
+            onOptimizeTrip={handleOptimizeTrip}
+            journeyState={activeJourneySessionForTrip?.state}
+            onStartJourney={() => {
+              if (!activeTrip) return;
+              navigate(`/journey/${encodeURIComponent(activeTrip.id)}`);
+            }}
+            onOpenDestinationGuide={(dest) => openPlaceInfo(placeFromCuratedDestination(dest))}
+            statusBanner={statusBanner}
+          />
+        )}
 
-        {activeTrip.status !== 'shared' && (!activeTrip.cloudOwnerId || activeTrip.cloudOwnerId === user?.id) &&
+        {activeTrip && activeTrip.status !== 'shared' && (!activeTrip.cloudOwnerId || activeTrip.cloudOwnerId === user?.id) &&
           <ItineraryExport key={activeTrip.id} trip={activeTrip} />}
 
         {/* Added Stops Strip from Explore / Search */}
@@ -1389,6 +1474,28 @@ export function PlanTripPage() {
             </button>
           </GlassPanel>
         )}
+
+        {/* Stage 6: 4-Step Guided Trip Wizard, Grounded Schedule & Transparent INR Budget */}
+        <GroundedPlannerPanel
+          key={activeTrip?.id ?? 'empty-workspace'}
+          initialOrigin={activeTrip ? form.startingLocation : ''}
+          initialDestination={activeTrip ? (form.destinations[0] ?? '') : ''}
+          initialStartDate={activeTrip ? form.startDate : ''}
+          initialEndDate={activeTrip ? form.endDate : ''}
+          initialDurationDays={activeTrip ? (diffDaysInclusive(form.startDate, form.endDate) || undefined) : undefined}
+          initialTravellers={activeTrip ? (form.travellers || undefined) : undefined}
+          initialInterests={activeTrip ? form.interests : []}
+          initialTransport={activeTrip ? form.transport : ''}
+          initialBudgetPerPersonInr={
+            activeTrip && form.travellers > 0 && Number.isFinite(form.totalBudgetInr) && form.totalBudgetInr > 0
+              ? Math.round(form.totalBudgetInr / form.travellers)
+              : null
+          }
+          hasExistingStops={Boolean(activeTrip && activeTrip.days.some((d) => d.activities.length > 0))}
+          dayStartTime={form.dailyStartTime}
+          dayEndTime={form.dailyEndTime}
+          onRoutePreviewChange={setGroundedRoutePreview}
+        />
 
         {/* Mobile Itinerary vs Map Pane Switcher */}
         {viewMode !== 'map' && (
@@ -1470,8 +1577,9 @@ export function PlanTripPage() {
               </div>
 
               <ItineraryPlannerMap
-                activeDay={currentDayData}
-                allDays={itineraryDays}
+                activeDay={mapPreviewData.activeDay}
+                allDays={mapPreviewData.allDays}
+                routeLegs={mapPreviewData.routeLegs}
                 selectedActivityId={selectedActivityId}
                 onSelectActivity={(actId, dNum) => {
                   setSelectedActivityId(actId);
@@ -1496,7 +1604,7 @@ export function PlanTripPage() {
               }`}
             >
               {/* Empty Itinerary State */}
-              {itineraryDays.length === 0 ? (
+              {!activeTrip || itineraryDays.length === 0 ? (
                 <GlassPanel
                   variant="medium"
                   goldBorder
@@ -1514,9 +1622,13 @@ export function PlanTripPage() {
                       India.
                     </p>
                   </div>
-                  <GlassButton type="button" variant="gold" onClick={handleAddDay}>
+                  <GlassButton
+                    type="button"
+                    variant="gold"
+                    onClick={activeTrip ? handleAddDay : handleCreateNewBlankTrip}
+                  >
                     <Plus className="w-4 h-4" aria-hidden="true" />
-                    <span>Create Day 1</span>
+                    <span>{activeTrip ? 'Create Day 1' : 'Create Blank Trip'}</span>
                   </GlassButton>
                 </GlassPanel>
               ) : viewMode === 'day' ? (
@@ -2431,7 +2543,7 @@ export function PlanTripPage() {
                     <h3 className="font-display text-lg sm:text-xl font-semibold text-[var(--text-primary)] truncate">
                       {currentDayData
                         ? `Day ${currentDayData.dayNumber} · ${currentDayData.destinationName}`
-                        : activeTrip.routeLabel}
+                        : activeTrip?.routeLabel ?? 'Custom India Route'}
                     </h3>
                   </div>
                   <span className="text-xs font-mono-tabular text-[var(--text-muted)] shrink-0">
@@ -2440,8 +2552,9 @@ export function PlanTripPage() {
                 </div>
 
                 <ItineraryPlannerMap
-                  activeDay={currentDayData}
-                  allDays={itineraryDays}
+                  activeDay={mapPreviewData.activeDay}
+                  allDays={mapPreviewData.allDays}
+                  routeLegs={mapPreviewData.routeLegs}
                   selectedActivityId={selectedActivityId}
                   onSelectActivity={(actId, dNum) => {
                     setSelectedActivityId(actId);
@@ -2468,7 +2581,7 @@ export function PlanTripPage() {
                     </h3>
                   </div>
                   <Link
-                    to={`/expenses?trip=${encodeURIComponent(activeTrip.id)}&tab=simulator`}
+                    to={activeTrip ? `/expenses?trip=${encodeURIComponent(activeTrip.id)}&tab=simulator` : '/expenses'}
                     className="min-h-[34px] px-3 py-1 rounded-full aevyra-glass-inner hover:border-[var(--glass-gold-border)] text-[11px] font-semibold text-[var(--accent-text)] inline-flex items-center gap-1 shrink-0 transition-colors"
                   >
                     <span>Simulate</span>
@@ -2567,7 +2680,7 @@ export function PlanTripPage() {
       />
 
       {/* Attraction Picker Modal (Add Nearby / Replace Selected Attraction) */}
-      {attractionPicker && (
+      {attractionPicker && activeTrip && (
         <AttractionPickerModal
           open={attractionPicker.open}
           mode={attractionPicker.mode}

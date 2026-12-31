@@ -330,10 +330,35 @@ export async function deleteCloudExpense(
   return error ? failure(error) : {ok: true, data: null};
 }
 
+function isMissingRpcError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const detail = error as {code?: unknown; status?: unknown; statusCode?: unknown; message?: unknown};
+  const code = typeof detail.code === 'string' ? detail.code : '';
+  const status = typeof detail.status === 'number' ? detail.status : typeof detail.statusCode === 'number' ? detail.statusCode : undefined;
+  const message = typeof detail.message === 'string' ? detail.message.toLowerCase() : '';
+  return (
+    code === 'PGRST202' ||
+    code === '42883' ||
+    status === 404 ||
+    (message.includes('delete_trip_by_local_id') && (message.includes('not found') || message.includes('does not exist')))
+  );
+}
+
+export function isMissingCloudRpcResult(result: Pick<CloudOperationResult<unknown>, 'errorCode' | 'httpStatus' | 'error'>): boolean {
+  if (result.errorCode === 'PGRST202' || result.errorCode === '42883' || result.httpStatus === 404) return true;
+  const msg = (result.error ?? '').toLowerCase();
+  return msg.includes('delete_trip_by_local_id') && (msg.includes('not found') || msg.includes('does not exist'));
+}
+
 export async function deleteCloudTripByLocalId(localTripId: string): Promise<CloudOperationResult<null>> {
   if (!supabaseConfigured || !supabase) return unavailable();
   const {error} = await supabase.rpc('delete_trip_by_local_id', {target_local_id: localTripId});
-  return error ? failure(error) : {ok: true, data: null};
+  if (!error) return {ok: true, data: null};
+  if (isMissingRpcError(error)) {
+    const {error: directError} = await supabase.from('trips').delete().eq('local_id', localTripId);
+    if (!directError) return {ok: true, data: null};
+  }
+  return failure(error);
 }
 
 export async function leaveCloudTripByLocalId(localTripId: string): Promise<CloudOperationResult<null>> {

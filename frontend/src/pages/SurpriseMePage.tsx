@@ -318,6 +318,14 @@ export function SurpriseMePage() {
       if (preferences.startingLocation.trim()) {
         setPreferredStartLocation(preferences.startingLocation.trim());
       }
+      if (item.destination.id.startsWith('local-origin:')) {
+        const start =
+          preferences.dateMode === 'dates' ? preferences.startDate : addDaysToIso(getTodayIso(), 1);
+        const count = (item.adjustedDays === 2 ? 2 : 1) as 1 | 2;
+        const created = createTripFromDraft(localWalkingDraft(preferences, start, count));
+        navigate(`/plan?trip=${encodeURIComponent(created.id)}`);
+        return;
+      }
       const draft = buildSurpriseDraftItinerary(item, preferences);
       const created = createTripFromDraft(draft);
       navigate(`/plan?trip=${encodeURIComponent(created.id)}`);

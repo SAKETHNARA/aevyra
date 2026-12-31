@@ -59,6 +59,7 @@ import type {
   NearbyAttractionBriefSource,
   NearbyCategoryId,
 } from '../../types';
+import type {DestinationSearchResult} from '../../../../shared/geocodingContracts';
 
 export interface LatLngBoundsLiteralShape {
   north: number;
@@ -183,6 +184,15 @@ export interface SearchedIndiaPlace {
   liveEventsNow?: string;
   liveSources?: SearchedPlaceBriefSource[];
   liveBriefLoading?: boolean;
+  source?: 'google' | 'osm';
+  providerRef?: string;
+  city?: string;
+  district?: string;
+  state?: string;
+  country?: string;
+  category?: string;
+  boundingBox?: DestinationSearchResult['boundingBox'];
+  attribution?: string;
 }
 
 interface GroundingReviewSnippet {
@@ -202,6 +212,11 @@ interface GroundedMapsResult {
   summary: string;
   places: GroundedPlaceSource[];
 }
+
+const groundingResultCache: Record<string, GroundedMapsResult> = {};
+const groundingInFlight: Record<string, Promise<GroundedMapsResult>> = {};
+const groundingCooldownUntil: Record<string, number> = {};
+const GROUNDING_COOLDOWN_MS = 30_000;
 
 interface MapsLibraryLike {
   Circle: new (options: Record<string, unknown>) => {
@@ -243,6 +258,7 @@ interface GoogleMapsExploreViewProps {
   }) => void;
   onSearchThisArea?: (lat: number, lng: number) => void;
   onNearbyAttractionUpdated?: (attraction: NearbyAttraction) => void;
+  mapFocus?: {lat: number; lon: number; label: string; nonce: number} | null;
   heightClass?: string;
 }
 
@@ -643,6 +659,7 @@ function IndiaMapSearchBar({
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
+  const searchRequestRef = useRef(0);
   const containerRef = useRef<HTMLDivElement>(null);
 
   const {
@@ -668,6 +685,8 @@ function IndiaMapSearchBar({
       const pred = suggestion.placePrediction;
       if (!placesLib || !pred) return;
 
+      const requestId = ++searchRequestRef.current;
+
       const label = pred.mainText?.text || pred.text.text;
       setInputValue(pred.text.text);
       setDropdownOpen(false);
@@ -684,6 +703,8 @@ function IndiaMapSearchBar({
         }
         resetSession();
 
+        if (searchRequestRef.current !== requestId) return;
+
         const mapped = toSearchedIndiaPlace(place, label, true);
         if (!mapped) {
           setSearchError('Selected location has no mappable coordinates.');
@@ -691,12 +712,13 @@ function IndiaMapSearchBar({
         }
         onResults([mapped], mapped.name, {[mapped.id]: place});
       } catch (err: unknown) {
+        if (searchRequestRef.current !== requestId) return;
         if (isQuotaError(err)) {
           window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
         }
         setSearchError('Could not load details for that location. Try another search.');
       } finally {
-        setSearching(false);
+        if (searchRequestRef.current === requestId) setSearching(false);
       }
     },
     [placesLib, onResults, resetSession],
@@ -707,6 +729,8 @@ function IndiaMapSearchBar({
       e.preventDefault();
       const trimmed = inputValue.trim();
       if (!trimmed || !placesLib) return;
+
+      const requestId = ++searchRequestRef.current;
 
       setDropdownOpen(false);
       setSearching(true);
@@ -726,6 +750,8 @@ function IndiaMapSearchBar({
         const {places} = await placesLib.Place.searchByText(request);
         resetSession();
 
+        if (searchRequestRef.current !== requestId) return;
+
         const mapped: SearchedIndiaPlace[] = [];
         const rawPlaceRefs: Record<string, PlaceLike> = {};
 
@@ -744,12 +770,13 @@ function IndiaMapSearchBar({
 
         onResults(mapped, trimmed, rawPlaceRefs);
       } catch (err: unknown) {
+        if (searchRequestRef.current !== requestId) return;
         if (isQuotaError(err)) {
           window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
         }
         setSearchError('Google Maps place search failed. Check your connection and try again.');
       } finally {
-        setSearching(false);
+        if (searchRequestRef.current === requestId) setSearching(false);
       }
     },
     [inputValue, placesLib, onResults, resetSession],
@@ -932,6 +959,7 @@ function MapCameraController({
   selectedNearbyLng,
   isNearbyInfoOpen,
   nearbyShowSignal,
+  mapFocus,
   fitAllCounter,
 }: {
   searchedPlaces: SearchedIndiaPlace[];
@@ -954,6 +982,7 @@ function MapCameraController({
   selectedNearbyLng?: number;
   isNearbyInfoOpen?: boolean;
   nearbyShowSignal?: number;
+  mapFocus?: {lat: number; lon: number; label: string; nonce: number} | null;
   fitAllCounter: number;
 }) {
   const map = useMap();
@@ -963,6 +992,7 @@ function MapCameraController({
   const prevActiveSearchedIdRef = useRef<string | undefined>(activeSearchedId);
   const prevInfoOpenRef = useRef<boolean>(isSearchedInfoOpen);
   const prevNearbyShowRef = useRef<number>(nearbyShowSignal ?? 0);
+  const prevMapFocusNonceRef = useRef<number>(mapFocus?.nonce ?? 0);
   const prevAnchorKeyRef = useRef<string | undefined>(
     nearbyAnchorId ? `${nearbyAnchorId}|${nearbyAnchorSource}` : undefined,
   );
@@ -990,6 +1020,20 @@ function MapCameraController({
       prevInfoOpenRef.current = isSearchedInfoOpen;
       map.panTo(INDIA_DEFAULT_CENTER);
       map.setZoom(INDIA_DEFAULT_ZOOM);
+      return cleanup;
+    }
+
+    if (
+      mapFocus &&
+      mapFocus.nonce !== prevMapFocusNonceRef.current &&
+      Number.isFinite(mapFocus.lat) &&
+      Number.isFinite(mapFocus.lon)
+    ) {
+      prevMapFocusNonceRef.current = mapFocus.nonce;
+      prevAnchorKeyRef.current = nearbyAnchorId ? `${nearbyAnchorId}|${nearbyAnchorSource}` : undefined;
+      prevRadiusRef.current = nearbyRadiusKm;
+      map.panTo({lat: mapFocus.lat, lng: mapFocus.lon});
+      map.setZoom(radiusToZoom(nearbyRadiusKm ?? 25));
       return cleanup;
     }
 
@@ -1087,7 +1131,7 @@ function MapCameraController({
       prevRadiusRef.current = nearbyRadiusKm;
       if (
         anchorChanged &&
-        (nearbyAnchorSource === 'gps' || nearbyAnchorSource === 'map_area')
+        (nearbyAnchorSource === 'gps' || nearbyAnchorSource === 'map_area' || nearbyAnchorSource === 'searched')
       ) {
         map.panTo({lat: nearbyAnchorLat, lng: nearbyAnchorLng});
         map.setZoom(radiusToZoom(nearbyRadiusKm ?? 25));
@@ -1136,6 +1180,7 @@ function MapCameraController({
     selectedNearbyLng,
     isNearbyInfoOpen,
     nearbyShowSignal,
+    mapFocus,
     fitAllCounter,
   ]);
 
@@ -1195,6 +1240,44 @@ function SearchRadiusCircle({
   }, []);
 
   return null;
+}
+
+function CurrentLocationAdvancedMarker({
+  anchor,
+  dotColor,
+  haloColor,
+  borderColor,
+}: {
+  anchor: NearbyAnchor;
+  dotColor: string;
+  haloColor: string;
+  borderColor: string;
+}) {
+  if (anchor.source !== 'gps') return null;
+
+  return (
+    <AdvancedMarker
+      position={{lat: anchor.lat, lng: anchor.lng}}
+      title="Your current location"
+      zIndex={100}
+    >
+      <div
+        className="relative flex h-9 w-9 items-center justify-center rounded-full pointer-events-none"
+        aria-label="Your current location"
+        data-testid="current-location-indicator"
+        role="img"
+      >
+        <span
+          className="absolute inset-0 rounded-full"
+          style={{backgroundColor: haloColor, opacity: 0.22}}
+        />
+        <span
+          className="relative h-3.5 w-3.5 rounded-full border-2 shadow-sm"
+          style={{backgroundColor: dotColor, borderColor}}
+        />
+      </div>
+    </AdvancedMarker>
+  );
 }
 
 function NearbyDiscoveryBridge({
@@ -2009,6 +2092,7 @@ export function GoogleMapsExploreView({
   onMapsLibsReady,
   onSearchThisArea,
   onNearbyAttractionUpdated,
+  mapFocus = null,
   heightClass = 'h-[430px] sm:h-[490px] lg:h-[520px]',
 }: GoogleMapsExploreViewProps) {
   const {prefs, resolvedDark} = useTheme();
@@ -2019,6 +2103,8 @@ export function GoogleMapsExploreView({
   const pinSecondary = paletteVars['--accent-secondary'];
   const pinOnAccent = paletteVars['--text-on-gold'];
   const pinDarkBorder = paletteVars['--primary-dark'];
+  const currentLocationDot = resolvedDark ? pinSelected : pinPrimary;
+  const currentLocationHalo = resolvedDark ? pinSelected : pinPrimary;
 
   const {openAddToItineraryModal, isStopInItinerary} = useItineraryStops();
   const apiKey = browserMapKey;
@@ -2041,6 +2127,7 @@ export function GoogleMapsExploreView({
 
   // India-wide Place Search & Nearby Area pan state
   const [searchedPlaces, setSearchedPlaces] = useState<SearchedIndiaPlace[]>([]);
+  const searchedPlacesRef = useRef<SearchedIndiaPlace[]>([]);
   const [activeSearchedId, setActiveSearchedId] = useState<string | null>(null);
   const [activeQueryLabel, setActiveQueryLabel] = useState<string>('');
   const [searchSequence, setSearchSequence] = useState(0);
@@ -2051,6 +2138,10 @@ export function GoogleMapsExploreView({
   const rawPlaceRefs = useRef<Record<string, PlaceLike>>({});
   const enrichedPlaceIdsRef = useRef<Record<string, boolean>>({});
 
+  useEffect(() => {
+    searchedPlacesRef.current = searchedPlaces;
+  }, [searchedPlaces]);
+
   // Maps Grounding live insights state
   const [activeTopicId, setActiveTopicId] = useState<string>('highlights');
   const [customQuery, setCustomQuery] = useState('');
@@ -2059,8 +2150,8 @@ export function GoogleMapsExploreView({
   const [groundingLoading, setGroundingLoading] = useState(false);
   const [groundingError, setGroundingError] = useState<string | null>(null);
 
-  const cacheRef = useRef<Record<string, GroundedMapsResult>>({});
-  const inFlightRef = useRef<Record<string, Promise<GroundedMapsResult>>>({});
+  const cacheRef = useRef(groundingResultCache);
+  const inFlightRef = useRef(groundingInFlight);
   const latchedErrorRef = useRef<Record<string, string>>({});
 
   // Live place brief (overview, timings, current events) cache & fetch refs
@@ -2087,20 +2178,32 @@ export function GoogleMapsExploreView({
     async (placeItem: SearchedIndiaPlace) => {
       const cached = liveBriefCacheRef.current[placeItem.id];
       if (cached) {
-        setSearchedPlaces((prev) =>
-          prev.map((item) =>
-            item.id === placeItem.id
-              ? {
-                  ...item,
-                  liveOverview: cached.overview || item.liveOverview,
-                  liveTimings: cached.timings || item.liveTimings,
-                  liveEventsNow: cached.eventsNow || item.liveEventsNow,
-                  liveSources: cached.sources,
-                  liveBriefLoading: false,
-                }
-              : item,
-          ),
-        );
+        setSearchedPlaces((prev) => {
+          let changed = false;
+          const next = prev.map((item) => {
+            if (item.id !== placeItem.id) return item;
+            const nextItem = {
+              ...item,
+              liveOverview: cached.overview || item.liveOverview,
+              liveTimings: cached.timings || item.liveTimings,
+              liveEventsNow: cached.eventsNow || item.liveEventsNow,
+              liveSources: cached.sources,
+              liveBriefLoading: false,
+            };
+            if (
+              item.liveOverview === nextItem.liveOverview &&
+              item.liveTimings === nextItem.liveTimings &&
+              item.liveEventsNow === nextItem.liveEventsNow &&
+              item.liveSources === nextItem.liveSources &&
+              item.liveBriefLoading === nextItem.liveBriefLoading
+            ) {
+              return item;
+            }
+            changed = true;
+            return nextItem;
+          });
+          return changed ? next : prev;
+        });
         return;
       }
 
@@ -2167,7 +2270,9 @@ export function GoogleMapsExploreView({
         liveBriefInFlightRef.current[placeItem.id] = false;
         setSearchedPlaces((prev) =>
           prev.map((item) =>
-            item.id === placeItem.id ? {...item, liveBriefLoading: false} : item,
+            item.id === placeItem.id && item.liveBriefLoading
+              ? {...item, liveBriefLoading: false}
+              : item,
           ),
         );
       }
@@ -2228,22 +2333,30 @@ export function GoogleMapsExploreView({
     }
   }, [activeSearchedPlace, searchedPlaces.length, onSelectSearchedPlace, fetchLiveBriefForPlace]);
 
-  // Active target for live Google Maps Grounding: prioritize active searched India location
+  // Active target for live Google Maps Grounding. Nearby searched/GPS/map-area
+  // context must win over the still-selected curated card; otherwise a nearby
+  // lookup around Yadagirigutta can incorrectly keep a Manali guide active.
+  const contextualNearbyAnchor = nearbyAnchor && nearbyAnchor.source !== 'curated'
+    ? nearbyAnchor
+    : undefined;
   const groundingTargetId = activeSearchedPlace
     ? `searched:${activeSearchedPlace.id}`
-    : selectedDestination?.id;
-  const groundingTargetName = activeSearchedPlace
-    ? activeSearchedPlace.name
-    : (selectedDestination?.name ?? '');
-  const groundingTargetRegion = activeSearchedPlace
-    ? activeSearchedPlace.formattedAddress
-    : (selectedDestination?.state ?? '');
-  const groundingTargetLat = activeSearchedPlace
-    ? activeSearchedPlace.lat
-    : selectedDestination?.coordinates.lat;
-  const groundingTargetLng = activeSearchedPlace
-    ? activeSearchedPlace.lng
-    : selectedDestination?.coordinates.lng;
+    : contextualNearbyAnchor
+      ? `nearby:${contextualNearbyAnchor.id}`
+      : selectedDestination?.id;
+  const groundingTargetName = activeSearchedPlace?.name
+    ?? contextualNearbyAnchor?.name
+    ?? selectedDestination?.name
+    ?? '';
+  const groundingTargetRegion = activeSearchedPlace?.formattedAddress
+    ?? contextualNearbyAnchor?.subtitle
+    ?? (selectedDestination ? `${selectedDestination.state}, India` : '');
+  const groundingTargetLat = activeSearchedPlace?.lat
+    ?? contextualNearbyAnchor?.lat
+    ?? selectedDestination?.coordinates.lat;
+  const groundingTargetLng = activeSearchedPlace?.lng
+    ?? contextualNearbyAnchor?.lng
+    ?? selectedDestination?.coordinates.lng;
 
   const initialCenter = useMemo(
     () =>
@@ -2270,20 +2383,58 @@ export function GoogleMapsExploreView({
           enrichedPlaceIdsRef.current[p.id] = true;
         }
       }
-      setSearchedPlaces(places);
-      setActiveSearchedId(places[0]?.id ?? null);
+      const nextPlaces = places.map((place) => {
+        const existing = searchedPlacesRef.current.find((item) => item.id === place.id);
+        if (!existing) return place;
+        return {
+          ...existing,
+          ...place,
+          detailsLoaded: existing.detailsLoaded || place.detailsLoaded,
+          photos: place.photos ?? existing.photos,
+          reviews: place.reviews ?? existing.reviews,
+          openingHours: place.openingHours ?? existing.openingHours,
+          liveOverview: existing.liveOverview ?? place.liveOverview,
+          liveTimings: existing.liveTimings ?? place.liveTimings,
+          liveEventsNow: existing.liveEventsNow ?? place.liveEventsNow,
+          liveSources: existing.liveSources ?? place.liveSources,
+          liveBriefLoading: existing.liveBriefLoading ?? place.liveBriefLoading,
+        };
+      });
+      const unchanged =
+        searchedPlacesRef.current.length === nextPlaces.length &&
+        searchedPlacesRef.current.every((item, index) => {
+          const next = nextPlaces[index];
+          return (
+            item.id === next.id &&
+            item.name === next.name &&
+            item.formattedAddress === next.formattedAddress &&
+            item.lat === next.lat &&
+            item.lng === next.lng &&
+            item.detailsLoaded === next.detailsLoaded &&
+            item.liveOverview === next.liveOverview &&
+            item.liveTimings === next.liveTimings &&
+            item.liveEventsNow === next.liveEventsNow &&
+            item.liveSources === next.liveSources &&
+            item.liveBriefLoading === next.liveBriefLoading
+          );
+        });
+      if (unchanged) return;
+      searchedPlacesRef.current = nextPlaces;
+      setSearchedPlaces(nextPlaces);
+      setActiveSearchedId(nextPlaces[0]?.id ?? null);
       setActiveQueryLabel(queryLabel);
-      setInfoMarkerId(places[0]?.id ?? null);
+      setInfoMarkerId(nextPlaces[0]?.id ?? null);
       setSearchSequence((s) => s + 1);
-      onSelectSearchedPlace?.(places[0] ?? null);
-      if (places[0] && !places[0].detailsLoaded) {
-        void hydrateFullDetails(places[0]);
+      onSelectSearchedPlace?.(nextPlaces[0] ?? null);
+      if (nextPlaces[0] && !nextPlaces[0].detailsLoaded) {
+        void hydrateFullDetails(nextPlaces[0]);
       }
     },
     [onSelectSearchedPlace, hydrateFullDetails],
   );
 
   const handleClearSearch = useCallback(() => {
+    searchedPlacesRef.current = [];
     setSearchedPlaces([]);
     setActiveSearchedId(null);
     setActiveQueryLabel('');
@@ -2421,6 +2572,7 @@ export function GoogleMapsExploreView({
       const requestKey = `${destId}|${queryText}`;
       if (forceRetry) {
         delete latchedErrorRef.current[requestKey];
+        delete groundingCooldownUntil[requestKey];
       }
 
       if (cacheRef.current[requestKey]) {
@@ -2429,6 +2581,17 @@ export function GoogleMapsExploreView({
         setGroundingLoading(false);
         return;
       }
+
+      const cooldownUntil = groundingCooldownUntil[requestKey] ?? 0;
+      if (cooldownUntil > Date.now()) {
+        setGroundingData(null);
+        setGroundingError(
+          'Live Google Maps grounding is temporarily unavailable due to rate limits. Please retry shortly.',
+        );
+        setGroundingLoading(false);
+        return;
+      }
+      delete groundingCooldownUntil[requestKey];
 
       if (latchedErrorRef.current[requestKey]) {
         setGroundingData(null);
@@ -2487,9 +2650,17 @@ export function GoogleMapsExploreView({
           err instanceof Error
             ? err.message
             : 'Unable to retrieve live Google Maps insights right now.';
-        latchedErrorRef.current[requestKey] = message;
-        setGroundingData(null);
-        setGroundingError(message);
+        const rateLimited =
+          isQuotaError(err) || /too many requests|rate limit|retry shortly/i.test(message);
+        if (rateLimited) {
+          groundingCooldownUntil[requestKey] = Date.now() + GROUNDING_COOLDOWN_MS;
+          latchedErrorRef.current[requestKey] =
+            'Live Google Maps grounding is temporarily unavailable due to rate limits. Please retry shortly.';
+        } else {
+          latchedErrorRef.current[requestKey] = message;
+        }
+        setGroundingData((current) => (rateLimited ? current : null));
+        setGroundingError(latchedErrorRef.current[requestKey]);
       } finally {
         delete inFlightRef.current[requestKey];
         setGroundingLoading(false);
@@ -2602,17 +2773,10 @@ export function GoogleMapsExploreView({
             />
           )}
 
-          {/* Unified Google Maps Card: Search Bar Docked Directly to Map Canvas */}
+          {/* Unified Full-Width Google Maps Canvas (crisp, zero blur on map itself) */}
           <div className="rounded-[var(--radius-glass)] aevyra-glass-medium aevyra-card-glow border-[var(--glass-border-strong)]">
-            <IndiaMapSearchBar
-              onResults={handleSearchResults}
-              onClear={handleClearSearch}
-              hasActiveSearch={showSearchedMarkers}
-            />
-
-            {/* Interactive Google Map Canvas (crisp, zero blur on map itself) */}
             <div
-              className={`aevyra-gm-map-wrap relative w-full ${heightClass} rounded-b-[var(--radius-glass)] overflow-hidden`}
+              className={`aevyra-gm-map-wrap relative w-full ${heightClass} rounded-[var(--radius-glass)] overflow-hidden`}
               aria-label="Interactive Google Maps India Explorer"
             >
               <MapsApiStatusNotice onStatusChange={onNearbyStatusChange} />
@@ -2745,6 +2909,7 @@ export function GoogleMapsExploreView({
                     Boolean(selectedNearbyAttraction && infoMarkerId === selectedNearbyAttraction.id)
                   }
                   nearbyShowSignal={nearbyShowSignal}
+                  mapFocus={mapFocus}
                   fitAllCounter={fitAllCounter}
                 />
 
@@ -2755,6 +2920,16 @@ export function GoogleMapsExploreView({
                     strokeColor={pinPrimary}
                     fillColor={pinSelected}
                     resolvedDark={resolvedDark}
+                  />
+                )}
+
+                {/* A single React-managed GPS marker follows anchor updates and unmounts cleanly. */}
+                {nearbyAnchor?.source === 'gps' && (
+                  <CurrentLocationAdvancedMarker
+                    anchor={nearbyAnchor}
+                    dotColor={currentLocationDot}
+                    haloColor={currentLocationHalo}
+                    borderColor={pinOnAccent}
                   />
                 )}
 
@@ -2863,131 +3038,6 @@ export function GoogleMapsExploreView({
             </div>
           )}
         </APIProvider>
-      )}
-
-      {/* Grounded Google Maps Place Insights (Gemini + Google Maps Tool) */}
-      {groundingTargetName && (
-        <section
-          className="rounded-2xl aevyra-glass-medium aevyra-card-glow border-[var(--glass-gold-border)] p-4 sm:p-5 space-y-3.5"
-          aria-label={`Live Google Maps places around ${groundingTargetName}`}
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <div className="w-7 h-7 rounded-lg aevyra-glass-gold flex items-center justify-center text-[var(--accent-text)] shrink-0">
-                <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-              </div>
-              <div className="min-w-0">
-                <h3 className="text-xs sm:text-sm font-semibold text-[var(--text-primary)] truncate">
-                  Live Google Maps Guide · {groundingTargetName}
-                </h3>
-                <p className="text-[11px] text-[var(--text-muted)] truncate">
-                  Grounded place highlights &amp; verified Google Maps links
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-1.5 text-[10px] text-[var(--text-muted)]">
-              <Layers className="w-3.5 h-3.5 text-[var(--accent-text)]" aria-hidden="true" />
-              <span>Google Maps Grounding</span>
-            </div>
-          </div>
-
-          {/* Topic Chips & Place Query Input */}
-          <div className="flex flex-wrap gap-1.5">
-            {QUICK_TOPICS.map((topic) => {
-              const active = activeTopicId === topic.id;
-              return (
-                <button
-                  key={topic.id}
-                  type="button"
-                  onClick={() => handleTopicSelect(topic)}
-                  className={`min-h-[44px] px-3 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] ${
-                    active
-                      ? 'aevyra-gold-btn'
-                      : 'aevyra-glass-light text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--glass-gold-border)]'
-                  }`}
-                >
-                  {topic.label}
-                </button>
-              );
-            })}
-          </div>
-
-          <form onSubmit={handleCustomSubmit} className="flex items-center gap-2">
-            <div className="relative flex-1 min-w-0">
-              <Search
-                className="w-3.5 h-3.5 text-[var(--accent-text)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-                aria-hidden="true"
-              />
-              <input
-                type="search"
-                value={customQuery}
-                onChange={(e) => setCustomQuery(e.target.value)}
-                placeholder={`Ask Google Maps about places near ${groundingTargetName}...`}
-                aria-label={`Ask Google Maps about places near ${groundingTargetName}`}
-                className="w-full min-h-[44px] pl-9 pr-3 py-2 rounded-full aevyra-glass-light border border-[var(--glass-border)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--border-focus)] focus:ring-2 focus:ring-[var(--border-focus)]/40"
-              />
-            </div>
-            <button
-              type="submit"
-              disabled={!customQuery.trim() || groundingLoading}
-              className="min-h-[44px] px-4 py-2 rounded-full aevyra-gold-btn text-xs font-semibold whitespace-nowrap shrink-0 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] cursor-pointer"
-            >
-              Ask Maps
-            </button>
-          </form>
-
-          {groundingLoading && (
-            <div className="flex items-center gap-2.5 py-3 text-xs text-[var(--text-secondary)]">
-              <Loader2 className="w-4 h-4 animate-spin text-[var(--accent-text)] shrink-0" />
-              <span>Fetching grounded places for {groundingTargetName}...</span>
-            </div>
-          )}
-
-          {!groundingLoading && groundingError && (
-            <div className="rounded-xl aevyra-glass-light border border-[var(--glass-border)] p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-              <span className="text-[var(--text-secondary)]">{groundingError}</span>
-              <button
-                type="button"
-                onClick={handleRetryGrounding}
-                className="min-h-[40px] px-3 py-1 rounded-full aevyra-glass-gold text-xs font-semibold text-[var(--text-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] cursor-pointer"
-              >
-                Retry
-              </button>
-            </div>
-          )}
-
-          {!groundingLoading && !groundingError && groundingData && (
-            <div className="space-y-3 pt-1">
-              {groundingData.summary && (
-                <div className="space-y-1.5">{renderFormattedSummary(groundingData.summary)}</div>
-              )}
-
-              {groundingData.places.length > 0 && (
-                <div className="space-y-2 pt-2.5 border-t border-[var(--glass-border)]">
-                  <p className="text-[11px] font-medium text-[var(--text-muted)]">
-                    Google Maps Sources ({groundingData.places.length})
-                  </p>
-                  <div className="flex flex-wrap gap-2">
-                    {groundingData.places.map((place) => (
-                      <a
-                        key={place.uri}
-                        href={place.uri}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 min-h-[34px] px-3 py-1.5 rounded-full aevyra-glass-light hover:border-[var(--glass-gold-border)] text-xs font-medium text-[var(--text-primary)] transition-colors"
-                      >
-                        <MapPin className="w-3 h-3 text-[var(--accent-text)] shrink-0" />
-                        <span className="truncate max-w-[200px]">{place.title}</span>
-                        <ExternalLink className="w-3 h-3 text-[var(--text-muted)] shrink-0" />
-                      </a>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-        </section>
       )}
     </div>
   );

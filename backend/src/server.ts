@@ -8,6 +8,10 @@ import express, {type Request, type Response} from 'express';
 import {createDriveOAuthState, isDriveOAuthStateValid, type DriveOAuthState} from '../../shared/driveContracts.ts';
 import {parseAiJson, validateAiItineraryDraft} from '../../shared/aiResponseValidation.ts';
 import {frontendCallbackUrl, isAllowedOrigin, listenHost} from './deploymentConfig.ts';
+import {createNominatimSearchService, NominatimSearchError} from './services/geocoding/nominatim.ts';
+import {createOverpassNearbyService, OverpassNearbyError} from './services/places/overpassNearby.ts';
+import {createTripDiscoveryService, TripDiscoveryInputError} from './services/places/tripDiscoveryService.ts';
+import {createGroundedItineraryService, GroundedItineraryInputError} from './services/itinerary/groundedItineraryService.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -629,6 +633,17 @@ function apiRateLimiter(req: Request, res: Response, next: () => void) {
 
 async function startServer() {
   const app = express();
+  const nominatimSearch = createNominatimSearchService();
+  const overpassNearby = createOverpassNearbyService();
+  const tripDiscovery = createTripDiscoveryService({nominatim: nominatimSearch, overpass: overpassNearby});
+  const groundedItinerary = createGroundedItineraryService({
+    model: process.env.GROQ_MODEL?.trim() || 'openai/gpt-oss-120b',
+    generate: async ({model, contents}) => {
+      const ai = createAiClient();
+      const response = await withTimeout(ai.models.generateContent({model, contents, config: {responseMimeType: 'application/json'}}), 15_000);
+      return {text: response.text};
+    },
+  });
   app.disable('x-powered-by');
   app.set('trust proxy', process.env.TRUST_SINGLE_PROXY === 'true' ? 1 : false);
   app.use((_req, res, next) => {
@@ -668,6 +683,92 @@ async function startServer() {
 
   app.get('/api/ai/status', (_req: Request, res: Response) => {
     res.json({provider: 'groq', model: process.env.GROQ_MODEL?.trim() || 'openai/gpt-oss-120b', configured: Boolean(process.env.GROQ_API_KEY?.trim()), fallback: 'deterministic-offline'});
+  });
+
+  app.get('/api/places/search', async (req: Request, res: Response) => {
+    try {
+      const result = await nominatimSearch.search(req.query.q);
+      res.json(result);
+    } catch (error) {
+      if (error instanceof NominatimSearchError) {
+        const responseByCode: Record<string, {status: number; message: string}> = {
+          INVALID_QUERY: {status: 400, message: error.message},
+          QUEUE_FULL: {status: 503, message: error.message},
+          QUEUE_TIMEOUT: {status: 503, message: error.message},
+          UPSTREAM_RATE_LIMITED: {status: 429, message: error.message},
+          UPSTREAM_TIMEOUT: {status: 504, message: error.message},
+          UPSTREAM_UNAVAILABLE: {status: 503, message: error.message},
+          INVALID_RESPONSE: {status: 502, message: error.message},
+        };
+        const mapped = responseByCode[error.code] ?? {status: 503, message: 'Destination search is temporarily unavailable.'};
+        if (error.retryAfterMs) res.setHeader('Retry-After', String(Math.max(1, Math.ceil(error.retryAfterMs / 1_000))));
+        res.status(mapped.status).json({error: mapped.message, status: error.code});
+        return;
+      }
+      res.status(503).json({error: 'Destination search is temporarily unavailable.', status: 'UNAVAILABLE'});
+    }
+  });
+
+  app.get('/api/places/nearby', async (req: Request, res: Response) => {
+    try {
+      const result = await overpassNearby.search({
+        lat: req.query.lat,
+        lng: req.query.lng,
+        lon: req.query.lon,
+        radiusKm: req.query.radiusKm,
+        radius: req.query.radius,
+        category: req.query.category,
+      });
+      res.json(result);
+    } catch (error) {
+      if (error instanceof OverpassNearbyError) {
+        const responseByCode: Record<string, {status: number; message: string}> = {
+          INVALID_QUERY: {status: 400, message: error.message},
+          QUEUE_FULL: {status: 503, message: error.message},
+          QUEUE_TIMEOUT: {status: 503, message: error.message},
+          UPSTREAM_RATE_LIMITED: {status: 429, message: error.message},
+          UPSTREAM_TIMEOUT: {status: 504, message: error.message},
+          UPSTREAM_UNAVAILABLE: {status: 503, message: error.message},
+          INVALID_RESPONSE: {status: 502, message: error.message},
+        };
+        const mapped = responseByCode[error.code] ?? {status: 503, message: 'Nearby discovery is temporarily unavailable.'};
+        if (error.retryAfterMs) res.setHeader('Retry-After', String(Math.max(1, Math.ceil(error.retryAfterMs / 1_000))));
+        res.status(mapped.status).json({error: mapped.message, status: error.code});
+        return;
+      }
+      res.status(503).json({error: 'Nearby discovery is temporarily unavailable.', status: 'UNAVAILABLE'});
+    }
+  });
+
+  app.get('/api/places/discover', async (req: Request, res: Response) => {
+    try {
+      const result = await tripDiscovery.discover({
+        query: req.query.q,
+        limit: req.query.limit,
+        radiusKm: req.query.radiusKm,
+        category: req.query.category,
+      });
+      res.json(result);
+    } catch (error) {
+      if (error instanceof TripDiscoveryInputError || (error instanceof NominatimSearchError && error.code === 'INVALID_QUERY')) {
+        res.status(400).json({error: error.message, status: 'INVALID_QUERY'});
+        return;
+      }
+      res.status(503).json({error: 'Trip place discovery is temporarily unavailable.', status: 'UNAVAILABLE'});
+    }
+  });
+
+  app.post('/api/itinerary/generate', async (req: Request, res: Response) => {
+    try {
+      const result = await groundedItinerary.generate(req.body ?? {});
+      res.json(result);
+    } catch (error) {
+      if (error instanceof GroundedItineraryInputError) {
+        res.status(400).json({error: error.message, status: error.code});
+        return;
+      }
+      res.status(503).json({error: 'Grounded itinerary generation is temporarily unavailable.', status: 'UNAVAILABLE'});
+    }
   });
 
   app.post('/api/ai/chat', async (req: Request, res: Response) => {

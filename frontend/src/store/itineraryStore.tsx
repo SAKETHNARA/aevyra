@@ -133,7 +133,7 @@ export type ActivityUpdatePatch = Partial<
 interface ItineraryContextValue {
   trips: TripItinerary[];
   activeTripId: string;
-  activeTrip: TripItinerary;
+  activeTrip: TripItinerary | undefined;
   guestMeta: GuestSyncMetadata;
   claimGuestWorkspace: (accountId: string) => void;
   modalCandidate: ItineraryPlaceCandidate | null;
@@ -817,11 +817,45 @@ function sanitizeTrip(raw: unknown): TripItinerary | null {
   };
 }
 
-function readInitialWorkspace(prefix: string): StoredWorkspacePayload {
+export function resolveInitialWorkspaceFromRaw(
+  rawV2: string | null,
+  guestMeta: GuestSyncMetadata,
+  isAuthenticated: boolean,
+): StoredWorkspacePayload | null {
+  if (!rawV2) return null;
+  try {
+    const parsed = JSON.parse(rawV2) as Partial<StoredWorkspacePayload>;
+    if (parsed && typeof parsed === 'object' && Array.isArray(parsed.trips)) {
+      const sanitizedTrips = parsed.trips
+        .map(sanitizeTrip)
+        .filter((t): t is TripItinerary => t !== null)
+        .filter((t) => !(isAuthenticated && t.isSampleDemo));
+      const activeExists = sanitizedTrips.some((t) => t.id === parsed.activeTripId);
+      return {
+        schemaVersion: 2,
+        activeTripId: activeExists ? (parsed.activeTripId as string) : (sanitizedTrips[0]?.id ?? ''),
+        guestMeta: parsed.guestMeta?.guestId ? parsed.guestMeta : guestMeta,
+        trips: sanitizedTrips,
+        lastSavedRevisionByTrip:
+          parsed.lastSavedRevisionByTrip && typeof parsed.lastSavedRevisionByTrip === 'object'
+            ? parsed.lastSavedRevisionByTrip
+            : undefined,
+      };
+    }
+  } catch {
+    // fall through to unseeded/legacy path
+  }
+  return null;
+}
+
+function readInitialWorkspace(prefix: string, isAuthenticated: boolean): StoredWorkspacePayload {
   const guestMeta = getOrCreateGuestIdentity(prefix);
-  const fallbackTrips = buildSeededTrips(guestMeta);
 
   if (typeof window === 'undefined') {
+    if (isAuthenticated) {
+      return {schemaVersion: 2, activeTripId: '', guestMeta, trips: []};
+    }
+    const fallbackTrips = buildSeededTrips(guestMeta);
     return {
       schemaVersion: 2,
       activeTripId: fallbackTrips[0].id,
@@ -830,32 +864,24 @@ function readInitialWorkspace(prefix: string): StoredWorkspacePayload {
     };
   }
 
-  try {
-    const rawV2 = readStorage(prefix + WORKSPACE_STORAGE_KEY);
-    if (rawV2) {
-      const parsed = JSON.parse(rawV2) as Partial<StoredWorkspacePayload>;
-      if (parsed && typeof parsed === 'object' && Array.isArray(parsed.trips)) {
-        const sanitizedTrips = parsed.trips
-          .map(sanitizeTrip)
-          .filter((t): t is TripItinerary => t !== null);
-        if (sanitizedTrips.length > 0) {
-          const activeExists = sanitizedTrips.some((t) => t.id === parsed.activeTripId);
-          return {
-            schemaVersion: 2,
-            activeTripId: activeExists ? (parsed.activeTripId as string) : sanitizedTrips[0].id,
-            guestMeta: parsed.guestMeta?.guestId ? parsed.guestMeta : guestMeta,
-            trips: sanitizedTrips,
-            lastSavedRevisionByTrip:
-              parsed.lastSavedRevisionByTrip && typeof parsed.lastSavedRevisionByTrip === 'object'
-                ? parsed.lastSavedRevisionByTrip
-                : undefined,
-          };
-        }
-      }
-    }
-  } catch {
-    // fallback to v1 migration or fresh seeded workspace
+  const fromV2 = resolveInitialWorkspaceFromRaw(
+    readStorage(prefix + WORKSPACE_STORAGE_KEY),
+    guestMeta,
+    isAuthenticated,
+  );
+  if (fromV2) return fromV2;
+
+  // Never seed default/starter demo trips for authenticated users when their trip list is empty.
+  if (isAuthenticated) {
+    return {
+      schemaVersion: 2,
+      activeTripId: '',
+      guestMeta,
+      trips: [],
+    };
   }
+
+  const fallbackTrips = buildSeededTrips(guestMeta);
 
   // One-time read-only migration of legacy v1 added stops into current draft
   try {
@@ -990,7 +1016,11 @@ function cloneTrips(list: TripItinerary[]): TripItinerary[] {
 export function ItineraryProvider({children}: {children: React.ReactNode}) {
   const prefix = useWorkspaceScope();
   const {user, displayName} = useAuth();
-  const initial = useMemo(() => readInitialWorkspace(prefix), []);
+  const isAuthenticatedWorkspace = Boolean(user) || prefix.startsWith('account:');
+  const initial = useMemo(
+    () => readInitialWorkspace(prefix, isAuthenticatedWorkspace),
+    [prefix, isAuthenticatedWorkspace],
+  );
   const [trips, setTrips] = useState<TripItinerary[]>(initial.trips);
   const [activeTripId, setActiveTripIdState] = useState<string>(initial.activeTripId);
   const [guestMeta, setGuestMeta] = useState<GuestSyncMetadata>(initial.guestMeta);
@@ -1374,15 +1404,17 @@ export function ItineraryProvider({children}: {children: React.ReactNode}) {
     })).filter(snapshot => snapshot.trips.length > 0);
     setPastHistory(prune);
     setFutureHistory(prune);
-    const next = remaining.length ? remaining : [buildSeededTrips(guestMeta)[0]];
-    latestTripsRef.current = next;
-    setTrips(next);
-    if (latestActiveIdRef.current === tripId) {
-      latestActiveIdRef.current = next[0].id;
-      setActiveTripIdState(next[0].id);
-    }
+    const nextActiveId = latestActiveIdRef.current === tripId ? (remaining[0]?.id ?? '') : latestActiveIdRef.current;
+    latestTripsRef.current = remaining;
+    latestActiveIdRef.current = nextActiveId;
+    setTrips(remaining);
+    setActiveTripIdState(nextActiveId);
+    const nextRevisions = {...lastSavedRevisionByTrip};
+    delete nextRevisions[tripId];
+    setLastSavedRevisionByTrip(nextRevisions);
+    persistWorkspace(remaining, nextActiveId, nextRevisions);
     return true;
-  }, [guestMeta]);
+  }, [lastSavedRevisionByTrip, persistWorkspace]);
 
   const duplicateTrip = useCallback((tripId: string): TripItinerary | null => {
     const source = latestTripsRef.current.find((trip) => trip.id === tripId);

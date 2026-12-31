@@ -302,6 +302,29 @@ export function placeFromCuratedDestination(dest: Destination): PlaceInfoSubject
 
 export function placeFromSearchedIndiaPlace(place: SearchedIndiaPlace): PlaceInfoSubject {
   const {city, state} = extractCityAndState(place.formattedAddress);
+  if (place.source === 'osm') {
+    const osmUrl = place.googleMapsUrl || (place.providerRef ? `https://www.openstreetmap.org/${place.providerRef}` : 'https://www.openstreetmap.org/');
+    return {
+      id: place.id,
+      origin: 'osm',
+      originLabel: 'OpenStreetMap contributors',
+      name: place.name,
+      category: place.category || place.primaryType || 'Location in India',
+      formattedAddress: place.formattedAddress,
+      city: place.city || city,
+      state: place.state || state,
+      region: place.district,
+      lat: place.lat,
+      lng: place.lng,
+      googleMapsUrl: osmUrl,
+      externalMapUrl: osmUrl,
+      externalMapLabel: 'OpenStreetMap',
+      shortDescription: 'Geographical result from OpenStreetMap. Ratings, hours, prices and reviews are not supplied by this search.',
+      photos: [],
+      freshnessTimestamp: nowTimestamp(),
+      detailsHydrated: true,
+    };
+  }
   return {
     id: place.id,
     googlePlaceId: isLikelyGooglePlaceId(place.id) ? place.id : undefined,
@@ -344,11 +367,13 @@ export function placeFromSearchedIndiaPlace(place: SearchedIndiaPlace): PlaceInf
 export function placeFromNearbyAttraction(attraction: NearbyAttraction): PlaceInfoSubject {
   const {city, state} = extractCityAndState(attraction.formattedAddress);
   const isGoogle = attraction.source === 'google_places';
+  const isOsm = attraction.source === 'osm';
+  const mapUrl = attraction.externalMapUrl ?? attraction.googleMapsUrl;
   return {
     id: attraction.id,
     googlePlaceId: isGoogle && isLikelyGooglePlaceId(attraction.id) ? attraction.id : undefined,
-    origin: isGoogle ? 'google_places' : 'curated_demo',
-    originLabel: isGoogle ? 'Verified Google Places' : 'Curated Demonstration Catalog',
+    origin: isGoogle ? 'google_places' : isOsm ? 'osm' : 'curated_demo',
+    originLabel: isGoogle ? 'Verified Google Places' : isOsm ? 'OpenStreetMap contributors' : 'Curated Demonstration Catalog',
     name: attraction.name,
     category: attraction.categoryLabel,
     formattedAddress: attraction.formattedAddress,
@@ -360,13 +385,15 @@ export function placeFromNearbyAttraction(attraction: NearbyAttraction): PlaceIn
     userRatingCount: attraction.userRatingCount,
     websiteUrl: attraction.websiteUrl,
     nationalPhoneNumber: attraction.nationalPhoneNumber,
-    googleMapsUrl: attraction.googleMapsUrl,
+    googleMapsUrl: mapUrl,
+    externalMapUrl: isOsm ? mapUrl : undefined,
+    externalMapLabel: isOsm ? 'OpenStreetMap' : undefined,
     shortDescription: attraction.shortDescription,
     editorialSummary: attraction.shortDescription,
     photos: (attraction.photos ?? []).map((p) => ({
       uri: p.uri,
       attribution: p.attribution,
-      sourceLabel: isGoogle ? 'Google Maps' : 'Editorial',
+      sourceLabel: isGoogle ? 'Google Maps' : isOsm ? 'OpenStreetMap' : 'Editorial',
     })),
     openNow: attraction.openNow,
     businessStatus: attraction.businessStatus,
@@ -693,11 +720,14 @@ export async function hydratePlaceDetailsFromGoogleSdk(
   if (hydratedPlaceLatchedError[subject.id]) {
     return subject;
   }
+  if (subject.origin !== 'google_places') {
+    return subject;
+  }
 
   // Do not run unnecessary Places lookups for local demo catalog entries unless googlePlaceId exists
   const targetPlaceId =
     subject.googlePlaceId ?? (isLikelyGooglePlaceId(subject.id) ? subject.id : undefined);
-  if (!targetPlaceId && subject.origin === 'curated_demo') {
+  if (!targetPlaceId) {
     return subject;
   }
 

@@ -500,8 +500,193 @@ function evaluateDestination(
       seasonAlignment,
       source: 'deterministic_catalog',
       sourceLabel: 'Deterministic Curated Catalog Engine (No Live AI Call)',
+      matchTier: 'exact',
+      requestedDays: days,
+      adjustedDays: days,
+      isEstimate: true,
     },
   };
+}
+
+const BACKPACKER_COST_FACTOR = 0.65;
+
+function buildBudgetFitAdaptations(
+  prefs: SurprisePreferences,
+  requestedDays: number,
+  startCoords: {lat: number; lng: number; label: string} | null,
+  excludedSet: Set<string>,
+): SurpriseRecommendationItem[] {
+  const safeBudget = Number.isFinite(prefs.totalBudgetInr) ? Math.max(0, prefs.totalBudgetInr) : 0;
+  const safeTravellers = Number.isFinite(prefs.travellers) ? Math.max(1, Math.round(prefs.travellers)) : 1;
+  const returnTravel = Number.isFinite(prefs.returnTravelInr ?? 0) ? Math.max(0, prefs.returnTravelInr ?? 0) : 0;
+  const groupFactor =
+    safeTravellers <= 1 ? 1 : safeTravellers === 2 ? 1.55 : 1.55 + (safeTravellers - 2) * 0.65;
+
+  const suggestions: SurpriseRecommendationItem[] = [];
+  const scoredCatalog: SurpriseRecommendationItem[] = [];
+
+  for (const dest of SAMPLE_DESTINATIONS) {
+    if (excludedSet.has(dest.id)) continue;
+    const profile = DESTINATION_PROFILES[dest.id];
+    if (!profile) continue;
+
+    let straightLineDistanceKm: number | null = null;
+    if (startCoords) {
+      straightLineDistanceKm = Math.round(
+        calculateDistanceKm(startCoords.lat, startCoords.lng, dest.coordinates.lat, dest.coordinates.lng),
+      );
+      if (
+        typeof prefs.maxDistanceKm === 'number' &&
+        Number.isFinite(prefs.maxDistanceKm) &&
+        straightLineDistanceKm > prefs.maxDistanceKm
+      ) {
+        continue;
+      }
+    } else if (prefs.maxDistanceKm != null) {
+      continue;
+    }
+
+    // Try longest duration <= requestedDays that fits the budget at backpacker/budget tier
+    let bestDays = 0;
+    let bestRange: {min: number; max: number} | null = null;
+    for (let d = requestedDays; d >= 1; d--) {
+      const min = Math.round((profile.dailyLowInr * d * groupFactor * BACKPACKER_COST_FACTOR) / 100) * 100 + returnTravel;
+      const max = Math.round((profile.dailyHighInr * d * groupFactor * BACKPACKER_COST_FACTOR) / 100) * 100 + returnTravel;
+      if (min <= safeBudget) {
+        bestDays = d;
+        bestRange = {min, max: Math.max(min, max)};
+        break;
+      }
+    }
+    if (bestDays === 0 || !bestRange) continue;
+
+    let score = 20;
+    if (straightLineDistanceKm !== null && straightLineDistanceKm < 50) score += 25;
+    else if (straightLineDistanceKm !== null && straightLineDistanceKm <= 600) score += 12;
+    if (profile.transports.includes(prefs.transport)) score += 12;
+    score += prefs.moods.filter((m) => profile.moods.includes(m)).length * 10;
+    score += prefs.interests.filter((i) => profile.interests.includes(i)).length * 8;
+    score += bestDays * 5;
+
+    const daysDiffText =
+      bestDays < requestedDays
+        ? `${bestDays} ${bestDays === 1 ? 'day' : 'days'} instead of ${requestedDays}`
+        : `${bestDays} ${bestDays === 1 ? 'day' : 'days'}`;
+    const adjustmentLabel = `Adjusted to fit ₹${safeBudget.toLocaleString('en-IN')} — ${daysDiffText} · Backpacker tier`;
+
+    scoredCatalog.push({
+      destination: dest,
+      score,
+      matchTier: 'budget_fit_adapted',
+      requestedDays,
+      adjustedDays: bestDays,
+      adjustmentLabel,
+      isEstimate: true,
+      whyMatches: [
+        `Adapted to ${daysDiffText} using hostel/budget-stay and local-transit estimates.`,
+        profile.transports.includes(prefs.transport)
+          ? `Accessible via ${prefs.transport.toLowerCase()} travel corridor.`
+          : `Requires connecting transit from ${prefs.transport.toLowerCase()}.`,
+        ...(prefs.moods.filter((m) => profile.moods.includes(m)).length > 0
+          ? [`Matches your ${prefs.moods.filter((m) => profile.moods.includes(m)).slice(0, 2).join(', ')} preference.`]
+          : []),
+      ],
+      recommendedDaysRange: `${bestDays} ${bestDays === 1 ? 'day' : 'days'} (adjusted)`,
+      estimatedBudgetRangeInr: {
+        min: bestRange.min,
+        max: bestRange.max,
+        basisNote: `Estimates only — not guaranteed achievable. Backpacker-tier estimate for ${safeTravellers} ${safeTravellers === 1 ? 'traveller' : 'travellers'} · ${bestDays} ${bestDays === 1 ? 'day' : 'days'}. Fares, stays, and ticket prices are unverified.`,
+      },
+      topAttractions: [...dest.highlights, ...dest.nearbyAttractions].slice(0, 4),
+      suggestedExperience: profile.suggestedExperience,
+      limitations: [
+        'Estimates only — not guaranteed achievable; actual fares, stays, and entry fees vary by season.',
+        ...(bestDays < requestedDays
+          ? [`Shortened from ${requestedDays} days to ${bestDays} ${bestDays === 1 ? 'day' : 'days'} to stay closer to ₹${safeBudget.toLocaleString('en-IN')}.`]
+          : []),
+        ...profile.limitations.slice(0, 1),
+      ],
+      straightLineDistanceKm,
+      seasonAlignment: 'flexible',
+      source: 'deterministic_catalog',
+      sourceLabel: 'Budget-Fit Adaptation (Deterministic Catalog · Estimate)',
+    });
+  }
+
+  scoredCatalog.sort((a, b) =>
+    b.score !== a.score ? b.score - a.score : a.destination.name.localeCompare(b.destination.name),
+  );
+  suggestions.push(...scoredCatalog.slice(0, 3));
+
+  // Always include a realistic local/origin low-cost explorer option when an Indian origin is provided
+  const originLabel = prefs.startingLocation.trim();
+  if (originLabel) {
+    const localDays = Math.min(2, Math.max(1, requestedDays));
+    const localSlug = originLabel.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 32) || 'origin';
+    const localMax = Math.min(safeBudget, Math.max(0, 800 * localDays * safeTravellers));
+    const sampleMatch = SAMPLE_DESTINATIONS.find(
+      (d) => d.name.toLowerCase() === originLabel.toLowerCase(),
+    );
+    const localDest: Destination = {
+      id: `local-origin:${localSlug}`,
+      name: `${originLabel} Local Explorer`,
+      state: sampleMatch?.state ?? 'India',
+      region: sampleMatch?.region ?? 'Deccan',
+      category: sampleMatch?.category ?? 'Urban Culture',
+      tagline: `Low-cost self-guided ${localDays}-day loop starting from ${originLabel}.`,
+      description: `A realistic budget-fit exploration around ${originLabel} using free public spaces, local transit, and packed meals.`,
+      bestSeason: sampleMatch?.bestSeason ?? 'Year-round (early mornings recommended)',
+      sampleDailyEstimateInr: '₹0 – ₹800 (est.)',
+      elevationLabel: sampleMatch?.elevationLabel ?? 'Local terrain',
+      coordinates: startCoords ? {lat: startCoords.lat, lng: startCoords.lng} : {lat: 17.385, lng: 78.4867},
+      imageUrl: sampleMatch?.imageUrl ?? SAMPLE_DESTINATIONS[0]?.imageUrl,
+      illustrationVariant: sampleMatch?.illustrationVariant,
+      highlights: sampleMatch?.highlights ?? [
+        'Self-guided morning heritage or park walk',
+        'Free public viewpoints & local photography spots',
+        'Packed lunch or low-cost street-food stop',
+      ],
+      nearbyAttractions: sampleMatch?.nearbyAttractions ?? ['Local neighbourhood market walk'],
+    };
+
+    const daysDiffText =
+      localDays < requestedDays
+        ? `${localDays} ${localDays === 1 ? 'day' : 'days'} local explorer instead of ${requestedDays}`
+        : `${localDays} ${localDays === 1 ? 'day' : 'days'} local explorer`;
+
+    suggestions.push({
+      destination: localDest,
+      score: 10,
+      matchTier: 'budget_fit_adapted',
+      requestedDays,
+      adjustedDays: localDays,
+      adjustmentLabel: `Adjusted to fit ₹${safeBudget.toLocaleString('en-IN')} — ${daysDiffText}`,
+      isEstimate: true,
+      whyMatches: [
+        `Anchored directly to ${originLabel} to avoid intercity hotel & long-haul fare costs.`,
+        'Uses free public spaces and optional packed meals so you stay in control of spend.',
+        'Return home daily — zero overnight accommodation assumed.',
+      ],
+      recommendedDaysRange: `${localDays} ${localDays === 1 ? 'day' : 'days'} (local)`,
+      estimatedBudgetRangeInr: {
+        min: 0,
+        max: localMax,
+        basisNote: 'Estimates only — not guaranteed achievable. Local self-guided estimate assuming packed meals and zero intercity stay.',
+      },
+      topAttractions: localDest.highlights.slice(0, 4),
+      suggestedExperience: `Explore public parks, heritage streets, and viewpoints near ${originLabel} at a relaxed pace while returning home each evening.`,
+      limitations: [
+        'Estimates only — not guaranteed achievable; local transit fares and entry fees are unverified.',
+        'City reference coordinates are approximate — verify exact venue access and opening hours before travel.',
+      ],
+      straightLineDistanceKm: 0,
+      seasonAlignment: 'flexible',
+      source: 'deterministic_catalog',
+      sourceLabel: 'Local Origin Budget-Fit Draft (No Live AI Call)',
+    });
+  }
+
+  return suggestions;
 }
 
 /**
@@ -610,10 +795,17 @@ export class DeterministicCatalogRecommendationProvider implements ISurpriseReco
         });
       }
 
+      const budgetFitSuggestions =
+        blockCounts.excluded < SAMPLE_DESTINATIONS.length
+          ? buildBudgetFitAdaptations(preferences, days, startCoords, excludedSet)
+          : [];
+
       return {
         status: 'no_match',
+        matchTier: budgetFitSuggestions.length > 0 ? 'budget_fit_adapted' : 'none',
         primary: null,
         alternatives: [],
+        budgetFitSuggestions,
         totalEligibleCount: 0,
         failures,
         providerId: this.id,
@@ -634,6 +826,7 @@ export class DeterministicCatalogRecommendationProvider implements ISurpriseReco
 
     return {
       status: 'matched',
+      matchTier: 'exact',
       primary,
       alternatives,
       totalEligibleCount: eligibleItems.length,
@@ -686,7 +879,10 @@ export function buildSurpriseDraftItinerary(
   prefs: SurprisePreferences,
 ): Omit<TripItinerary, 'id' | 'createdAt' | 'updatedAt' | 'revision'> {
   const dest = recommendation.destination;
-  const daysCount = getEffectiveTripDays(prefs);
+  const daysCount =
+    typeof recommendation.adjustedDays === 'number' && recommendation.adjustedDays >= 1
+      ? Math.min(30, Math.round(recommendation.adjustedDays))
+      : getEffectiveTripDays(prefs);
 
   const today = new Date();
   const defaultStart = addDaysToIso(

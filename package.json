@@ -11,7 +11,8 @@
     "preview": "vite preview",
     "test": "node tests/run-tests.mjs",
     "clean": "powershell -NoProfile -Command \"Remove-Item -LiteralPath 'dist' -Recurse -Force -ErrorAction SilentlyContinue; Remove-Item -LiteralPath 'server.js' -Force -ErrorAction SilentlyContinue\"",
-    "lint": "tsc --noEmit"
+"lint": "tsc --noEmit",
+"scan:credentials": "node scripts/scan-credentials.mjs"
   },
   "dependencies": {
     "@google/genai": "^3.9.0",
@@ -25,6 +26,7 @@
     "dotenv": "^17.2.3",
     "express": "^4.21.2",
     "lucide-react": "^0.546.0",
+    "maplibre-gl": "^6.23.1",
     "motion": "^12.23.24",
     "react": "^19.0.1",
     "react-dom": "^19.0.1",

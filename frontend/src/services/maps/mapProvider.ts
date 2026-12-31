@@ -16,6 +16,7 @@ export interface MapMarker {
   lng: number;
   isSelected?: boolean;
   stepNumber?: number;
+  kind?: 'destination' | 'nearby';
 }
 
 export interface IMapProvider {

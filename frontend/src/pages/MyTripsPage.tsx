@@ -33,6 +33,7 @@ import {useAuth} from '../store/authStore';
 import {deleteDriveFile, listDriveMedia} from '../services/drive/driveService';
 import {
   deleteCloudTripByLocalId,
+  isMissingCloudRpcResult,
   leaveCloudTripByLocalId,
 } from '../services/supabase/cloudRepository';
 import type {TripItinerary, TripStatus, TripSummary} from '../types';
@@ -180,16 +181,11 @@ export function MyTripsPage() {
       showNotice('error', 'End or cancel the active journey before deleting this trip.');
       return;
     }
-    if (trip.isSampleDemo) {
-      setDeleteTarget(null);
-      showNotice('error', 'Demo trips are protected and cannot be deleted.');
-      return;
-    }
-
     setBusyTripId(trip.id);
     try {
       const isCloudTrip = Boolean(trip.cloudOwnerId);
       const isOwner = !isCloudTrip || trip.cloudOwnerId === user?.id;
+      let missingCloudRpc = false;
 
       if (isCloudTrip && !isOwner) {
         const result = await leaveCloudTripByLocalId(trip.id);
@@ -211,8 +207,12 @@ export function MyTripsPage() {
         }
         const result = await deleteCloudTripByLocalId(trip.id);
         if (!result.ok) {
-          showNotice('error', result.error || 'Cloud trip deletion was not confirmed.');
-          return;
+          if (isMissingCloudRpcResult(result)) {
+            missingCloudRpc = true;
+          } else {
+            showNotice('error', result.error || 'Cloud trip deletion was not confirmed.');
+            return;
+          }
         }
       }
 
@@ -228,7 +228,9 @@ export function MyTripsPage() {
         'success',
         isCloudTrip && trip.cloudOwnerId !== user?.id
           ? 'You left the shared trip.'
-          : 'Trip deleted. Existing Google Drive files were preserved unless you explicitly selected deletion.',
+          : missingCloudRpc
+            ? 'Trip deleted locally; cloud deletion RPC is unavailable on this project.'
+            : 'Trip deleted. Existing Google Drive files were preserved unless you explicitly selected deletion.',
       );
     } catch (error) {
       showNotice(
