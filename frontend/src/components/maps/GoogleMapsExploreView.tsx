@@ -2129,7 +2129,7 @@ export function GoogleMapsExploreView({
   heightClass = 'h-[430px] sm:h-[490px] lg:h-[520px]',
 }: GoogleMapsExploreViewProps) {
   const {prefs, resolvedDark} = useTheme();
-  const activePalette = THEME_PALETTES[prefs.palette] ?? THEME_PALETTES.imperial;
+  const activePalette = THEME_PALETTES[prefs.palette] ?? THEME_PALETTES.sandstone;
   const paletteVars = resolvedDark ? activePalette.dark : activePalette.light;
   const pinPrimary = paletteVars['--primary'];
   const pinSelected = paletteVars['--primary-light'];

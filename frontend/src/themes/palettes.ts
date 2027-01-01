@@ -13,7 +13,7 @@ export const THEME_PALETTES: Record<PaletteId, ThemePaletteDefinition> = {
   imperial: {
     id: 'imperial',
     name: 'Imperial Horizon',
-    subtitle: 'Deep ocean blue, elegant teal & subtle cyan frosted glass (Default)',
+    subtitle: 'Deep ocean blue, elegant teal & subtle cyan frosted glass',
     swatches: ['#061521', '#0E3446', '#14B8A6', '#38BDF8', '#E6F4F8'],
     dark: {
       '--background': '#05131E',
@@ -269,7 +269,7 @@ export const THEME_PALETTES: Record<PaletteId, ThemePaletteDefinition> = {
   sandstone: {
     id: 'sandstone',
     name: 'Sandstone Dusk',
-    subtitle: 'Aravalli ochre, terracotta glow & warm ivory',
+    subtitle: 'Aravalli ochre, terracotta glow & warm ivory (Default)',
     swatches: ['#241712', '#6B3D2E', '#C87D55', '#E3B27C', '#FAF5EE'],
     light: {
       '--background': '#F6EFE6',

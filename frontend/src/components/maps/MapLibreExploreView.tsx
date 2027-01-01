@@ -220,7 +220,7 @@ export function MapLibreExploreView({
   const [locationMessage, setLocationMessage] = useState<string | null>(null);
   const [localGpsCoords, setLocalGpsCoords] = useState<{lat: number; lng: number; accuracyMeters?: number} | null>(null);
 
-  const paletteDef = THEME_PALETTES[prefs.palette] ?? THEME_PALETTES.imperial;
+  const paletteDef = THEME_PALETTES[prefs.palette] ?? THEME_PALETTES.sandstone;
   const paletteVars = resolvedDark ? paletteDef.dark : paletteDef.light;
   const currentLocationDot = resolvedDark ? paletteVars['--primary-light'] : paletteVars['--primary'];
   const currentLocationHalo = resolvedDark ? paletteVars['--primary-light'] : paletteVars['--primary'];

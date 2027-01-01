@@ -3,51 +3,51 @@
 
 :root {
   /* ========================================================================
-   * AEVYRA — IMPERIAL HORIZON GLASS EDITION (Phase 1 Global Design Tokens)
-   * Default Dark Ocean Blue & Elegant Teal Foundation
+   * AEVYRA — SANDSTONE DUSK GLASS EDITION (Default Global Design Tokens)
+   * Default Aravalli Ochre, Terracotta Glow & Warm Ivory Foundation
    * ====================================================================== */
 
   /* 1. Background & Surface Colours */
-  --background: #05131e;
-  --surface: #0a2233;
-  --surface-secondary: #103146;
-  --surface-elevated: #16425a;
+  --background: #140d0a;
+  --surface: #231611;
+  --surface-secondary: #312018;
+  --surface-elevated: #422c22;
   --smoky-titanium: #555352;
-  --bg-gradient-fallback: linear-gradient(145deg, #04101a 0%, #092639 52%, #0d394a 100%);
-  --bg-overlay-top: rgba(5, 19, 31, 0.40);
-  --bg-overlay-mid: rgba(9, 33, 49, 0.28);
-  --bg-overlay-bottom: rgba(4, 15, 24, 0.72);
+  --bg-gradient-fallback: linear-gradient(145deg, #130c09 0%, #241610 52%, #321e16 100%);
+  --bg-overlay-top: rgba(20, 13, 10, 0.42);
+  --bg-overlay-mid: rgba(35, 22, 17, 0.30);
+  --bg-overlay-bottom: rgba(16, 10, 8, 0.74);
   --bg-scrim-radial: radial-gradient(
     ellipse 80% 55% at 50% 0%,
-    rgba(34, 211, 238, 0.16),
+    rgba(227, 178, 124, 0.16),
     transparent 72%
   );
 
   /* 2. Accent & Typography Colours */
-  --primary: #2dd4bf;
-  --primary-dark: #0d9488;
-  --primary-light: #67e8f9;
-  --text-primary: #f1f9fd;
-  --text-secondary: #cbe2ee;
-  --text-muted: #90b3c6;
-  --text-on-gold: #04141d;
-  --gold-gradient: linear-gradient(135deg, #0d9488, #14b8a6, #38bdf8);
+  --primary: #e3b27c;
+  --primary-dark: #c48458;
+  --primary-light: #f3cea2;
+  --text-primary: #faf5ee;
+  --text-secondary: #e3d3c4;
+  --text-muted: #b59e8d;
+  --text-on-gold: #140d0a;
+  --gold-gradient: linear-gradient(135deg, #b46f45, #c87d55, #e3b27c);
 
   /* 3. Glass Transparency, Surface & Border Opacity Tokens */
   --glass-opacity: 0.12;
-  --glass-light: rgba(220, 246, 255, 0.065);
-  --glass-surface: rgba(182, 234, 250, 0.115);
-  --glass-medium: rgba(9, 34, 50, 0.27);
-  --glass-strong: rgba(6, 22, 35, 0.46);
-  --glass-background: rgba(11, 40, 58, 0.22);
-  --glass-dark: rgba(5, 19, 30, 0.44);
-  --glass-hover: rgba(210, 243, 255, 0.16);
-  --glass-border: rgba(215, 244, 255, 0.21);
-  --glass-border-subtle: rgba(215, 244, 255, 0.12);
-  --glass-border-strong: rgba(103, 232, 249, 0.44);
-  --glass-gold-border: rgba(94, 234, 212, 0.44);
-  --glass-highlight: rgba(236, 251, 255, 0.24);
-  --focus-ring: rgba(103, 232, 249, 0.74);
+  --glass-light: rgba(250, 245, 238, 0.065);
+  --glass-surface: rgba(246, 224, 204, 0.115);
+  --glass-medium: rgba(38, 24, 18, 0.28);
+  --glass-strong: rgba(20, 13, 10, 0.48);
+  --glass-background: rgba(49, 32, 24, 0.22);
+  --glass-dark: rgba(20, 13, 10, 0.44);
+  --glass-hover: rgba(246, 224, 204, 0.16);
+  --glass-border: rgba(250, 232, 215, 0.20);
+  --glass-border-subtle: rgba(250, 232, 215, 0.12);
+  --glass-border-strong: rgba(243, 206, 162, 0.44);
+  --glass-gold-border: rgba(227, 178, 124, 0.46);
+  --glass-highlight: rgba(255, 248, 240, 0.20);
+  --focus-ring: rgba(243, 206, 162, 0.72);
 
   /* 4. Adaptive Backdrop Blur & Saturation */
   --glass-blur-sm: 14px;
@@ -80,26 +80,26 @@
   --section-gap: 2.5rem;
 
   /* 7. Ambient Shadows & Lighting */
-  --glass-shadow: rgba(2, 10, 18, 0.50);
-  --shadow-glass-sm: 0 10px 26px -12px rgba(2, 10, 18, 0.42);
-  --shadow-glass-md: 0 20px 48px -18px rgba(2, 10, 18, 0.54);
-  --shadow-glass-lg: 0 28px 68px -20px rgba(2, 10, 18, 0.64);
-  --gold-glow: rgba(45, 212, 191, 0.34);
-  --card-glow: rgba(56, 189, 248, 0.24);
-  --ambient-orb-1: rgba(34, 211, 238, 0.28);
-  --ambient-orb-2: rgba(20, 184, 166, 0.24);
-  --ambient-orb-3: rgba(14, 116, 144, 0.32);
+  --glass-shadow: rgba(12, 7, 5, 0.50);
+  --shadow-glass-sm: 0 10px 26px -12px rgba(12, 7, 5, 0.42);
+  --shadow-glass-md: 0 20px 48px -18px rgba(12, 7, 5, 0.54);
+  --shadow-glass-lg: 0 28px 68px -20px rgba(12, 7, 5, 0.64);
+  --gold-glow: rgba(227, 178, 124, 0.34);
+  --card-glow: rgba(200, 125, 85, 0.26);
+  --ambient-orb-1: rgba(227, 178, 124, 0.28);
+  --ambient-orb-2: rgba(200, 125, 85, 0.24);
+  --ambient-orb-3: rgba(180, 83, 9, 0.22);
 
   /* 8. Sidebar & Chart Tokens */
-  --sidebar-bg: rgba(7, 27, 42, 0.38);
-  --sidebar-active-bg: rgba(45, 212, 191, 0.18);
-  --sidebar-active-border: rgba(103, 232, 249, 0.48);
-  --chart-1: #2dd4bf;
-  --chart-2: #38bdf8;
-  --chart-3: #34d399;
-  --chart-4: #818cf8;
-  --chart-5: #f59e0b;
-  --chart-6: #67e8f9;
+  --sidebar-bg: rgba(28, 18, 14, 0.40);
+  --sidebar-active-bg: rgba(227, 178, 124, 0.18);
+  --sidebar-active-border: rgba(243, 206, 162, 0.48);
+  --chart-1: #e3b27c;
+  --chart-2: #fb923c;
+  --chart-3: #fbbf24;
+  --chart-4: #34d399;
+  --chart-5: #f87171;
+  --chart-6: #fdba74;
 
   /* 9. Animation Duration & Easing Tokens */
   --motion-instant: 100ms;
@@ -116,11 +116,11 @@
   --bg-surface: var(--surface);
   --bg-elevated: var(--surface-secondary);
   --bg-glass: var(--glass-medium);
-  --border-hairline: rgba(215, 242, 252, 0.15);
+  --border-hairline: rgba(250, 232, 215, 0.15);
   --accent-primary: var(--primary);
   --accent-primary-fg: var(--text-on-gold);
-  --accent-secondary: #38bdf8;
-  --accent-earth: #d5a555;
+  --accent-secondary: #c87d55;
+  --accent-earth: #e3b27c;
   --accent-text: var(--primary-light);
   --accent-gradient: var(--gold-gradient);
   --surface-input: var(--glass-light);

@@ -3,7 +3,54 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#0B191B" />
+    <meta name="theme-color" content="#140D0A" />
+    <script>
+      (function () {
+        var STORAGE_KEY = 'aevyra_theme_prefs_v2';
+        var PALETTES = {
+          sandstone: {dark: '#140D0A', light: '#F6EFE6', darkText: '#FAF5EE', lightText: '#22140F'},
+          imperial: {dark: '#05131E', light: '#E7F1F6', darkText: '#F1F9FD', lightText: '#071E2B'},
+          himalayan: {dark: '#071412', light: '#EEF3EE', darkText: '#F2F6F3', lightText: '#0B1E1A'},
+          monsoon: {dark: '#061316', light: '#EAF2F2', darkText: '#F0F6F6', lightText: '#091E22'},
+          ladakh: {dark: '#070E1D', light: '#EAF0F8', darkText: '#F1F6FC', lightText: '#0C1628'},
+        };
+        var mode = 'dark';
+        var palette = 'sandstone';
+        try {
+          var raw = window.localStorage.getItem(STORAGE_KEY);
+          if (raw) {
+            var parsed = JSON.parse(raw);
+            if (parsed && (parsed.mode === 'light' || parsed.mode === 'dark' || parsed.mode === 'system')) {
+              mode = parsed.mode;
+            }
+            if (parsed && parsed.palette && Object.prototype.hasOwnProperty.call(PALETTES, parsed.palette)) {
+              palette = parsed.palette;
+            }
+          }
+        } catch (e) {
+          // ignore storage access or parse errors
+        }
+        var systemDark = false;
+        try {
+          systemDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+        } catch (e) {
+          // ignore matchMedia errors
+        }
+        var isDark = mode === 'dark' || (mode === 'system' && systemDark);
+        var root = document.documentElement;
+        root.classList.toggle('dark', isDark);
+        root.dataset.palette = palette;
+        root.dataset.theme = isDark ? 'dark' : 'light';
+        var entry = PALETTES[palette] || PALETTES.sandstone;
+        var bg = isDark ? entry.dark : entry.light;
+        var fg = isDark ? entry.darkText : entry.lightText;
+        root.style.setProperty('--background', bg);
+        root.style.setProperty('--bg-canvas', bg);
+        root.style.setProperty('--text-primary', fg);
+        var meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) meta.setAttribute('content', bg);
+      })();
+    </script>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>Aevyra — The Art of Exploring</title>
     <meta

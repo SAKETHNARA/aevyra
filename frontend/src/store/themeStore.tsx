@@ -7,7 +7,7 @@ const THEME_STORAGE_KEY = 'aevyra_theme_prefs_v2';
 
 const DEFAULT_PREFS: ThemePreferences = {
   mode: 'dark',
-  palette: 'imperial',
+  palette: 'sandstone',
   reducedMotion: false,
   motionQuality: 'auto',
   highContrast: false,
@@ -55,7 +55,7 @@ function loadStoredPrefs(): ThemePreferences {
 
     return {
       mode: parsed.mode === 'light' || parsed.mode === 'dark' || parsed.mode === 'system' ? parsed.mode : 'dark',
-      palette: parsed.palette && parsed.palette in THEME_PALETTES ? parsed.palette : 'imperial',
+      palette: parsed.palette && parsed.palette in THEME_PALETTES ? parsed.palette : 'sandstone',
       reducedMotion: reduced || motionQuality === 'reduced',
       motionQuality,
       highContrast: Boolean(parsed.highContrast),
@@ -111,7 +111,7 @@ export function ThemeProvider({children}: {children: React.ReactNode}) {
     root.dataset.palette = prefs.palette;
     root.dataset.theme = resolvedDark ? 'dark' : 'light';
 
-    const paletteDef = THEME_PALETTES[prefs.palette] ?? THEME_PALETTES.imperial;
+    const paletteDef = THEME_PALETTES[prefs.palette] ?? THEME_PALETTES.sandstone;
     const vars = resolvedDark ? paletteDef.dark : paletteDef.light;
     Object.entries(vars).forEach(([key, value]) => {
       root.style.setProperty(key, value);

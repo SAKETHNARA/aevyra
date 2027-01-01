@@ -40,6 +40,7 @@ const testFiles = [
   resolve(projectRoot, 'tests/regression/fuzzy-location-search.test.ts'),
   resolve(projectRoot, 'tests/regression/location-index.test.ts'),
   resolve(projectRoot, 'tests/regression/account-only-access.test.ts'),
+  resolve(projectRoot, 'tests/regression/default-theme.test.ts'),
 ];
 const outputDir = await mkdtemp(join(tmpdir(), 'aevyra-phase37-tests-'));
 

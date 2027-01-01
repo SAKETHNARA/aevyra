@@ -363,7 +363,7 @@ export function ItineraryPlannerMap({
     [stops, selectedActivityId],
   );
 
-  const activePalette = THEME_PALETTES[prefs.palette] ?? THEME_PALETTES.imperial;
+  const activePalette = THEME_PALETTES[prefs.palette] ?? THEME_PALETTES.sandstone;
   const activeVars = resolvedDark ? activePalette.dark : activePalette.light;
   const pinBg = activePalette.dark.primary;
   const pinSelectedBg = activePalette.dark.primaryLight;

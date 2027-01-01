@@ -272,7 +272,7 @@ export function SettingsPage() {
                 <span>Signature Palette</span>
               </h2>
               <p className="text-xs text-[var(--text-muted)]">
-                Imperial Horizon is the default Aevyra identity; choose any of the 5 Indian
+                Sandstone Dusk is the default Aevyra identity; choose any of the 5 Indian
                 landscape palettes anytime.
               </p>
             </div>
