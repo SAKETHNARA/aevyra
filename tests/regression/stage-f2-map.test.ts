@@ -59,7 +59,7 @@ test('Stage F2 reuses curated search state and keeps Google Maps default on Expl
   const map = read('frontend/src/components/maps/MapLibreExploreView.tsx');
   const browserConfig = read('frontend/src/services/maps/browserConfig.ts');
 
-  assert.match(explore, /useState<ExploreMapEngine>\('google'\)/);
+  assert.match(explore, /if \(requested === 'google' && canUseGoogleMaps\) return 'google';\s*return 'maplibre';/);
   assert.match(explore, /GoogleMapsExploreView/);
   assert.doesNotMatch(explore, /MapLibreExploreView/);
   assert.match(map, /Search cities, places, attractions/);
@@ -92,9 +92,10 @@ test('Stage F2 keeps explicit map engine URLs ahead of Google activation paths',
   assert.equal(resolveExploreMapEngine(null, true), 'maplibre');
 
   const explore = read('frontend/src/pages/ExplorePage.tsx');
-  assert.match(explore, /useState<ExploreMapEngine>\('google'\)/);
+  assert.match(explore, /if \(requested === 'google' && canUseGoogleMaps\) return 'google';\s*return 'maplibre';/);
   assert.match(explore, /aria-label="Map provider"/);
-  assert.match(explore, /<option value="google">Google Maps · Local<\/option>/);
+  assert.match(explore, /\{canUseGoogleMaps && <option value="google">Google Maps · Local<\/option>\}/);
+  assert.match(explore, /<option value="maplibre">OpenFreeMap · MapLibre<\/option>/);
 });
 
 test('Stage F2 updates MapLibre markers in place and cleans the map on unmount', () => {

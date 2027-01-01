@@ -18,6 +18,7 @@ const testFiles = [
   resolve(projectRoot, 'tests/regression/authenticated-collaboration.test.mjs'),
   resolve(projectRoot, 'tests/regression/milestone3-integrations.test.ts'),
   resolve(projectRoot, 'tests/regression/drive-disconnect-reconnect.test.ts'),
+  resolve(projectRoot, 'tests/regression/drive-upload-diagnostics.test.ts'),
   resolve(projectRoot, 'tests/regression/drive-key-rotation.test.ts'),
   resolve(projectRoot, 'tests/regression/dynamic-explore.test.ts'),
   resolve(projectRoot, 'tests/regression/stage-d-restructuring.test.ts'),
@@ -36,6 +37,9 @@ const testFiles = [
   resolve(projectRoot, 'tests/regression/guided-trip-wizard.test.ts'),
   resolve(projectRoot, 'tests/regression/surprise-me-budget-fit.test.ts'),
   resolve(projectRoot, 'tests/regression/explore-universal-discovery.test.ts'),
+  resolve(projectRoot, 'tests/regression/fuzzy-location-search.test.ts'),
+  resolve(projectRoot, 'tests/regression/location-index.test.ts'),
+  resolve(projectRoot, 'tests/regression/account-only-access.test.ts'),
 ];
 const outputDir = await mkdtemp(join(tmpdir(), 'aevyra-phase37-tests-'));
 
