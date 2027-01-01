@@ -820,9 +820,12 @@ async function startServer() {
     const clientId = process.env.VITE_GOOGLE_DRIVE_CLIENT_ID!.trim();
     const redirectUri = process.env.GOOGLE_DRIVE_REDIRECT_URI!.trim();
     const oauthState = createDriveOAuthState(redirectUri, Date.now(), {userId: auth.userId, supabaseAccessToken: auth.accessToken});
+    for (const [key, entry] of driveOAuthStates) {
+      if (!isDriveOAuthStateValid(entry, key)) driveOAuthStates.delete(key);
+    }
     driveOAuthStates.set(oauthState.state, oauthState);
     const redirect = typeof req.query.redirect === 'string' && req.query.redirect.startsWith('/') ? req.query.redirect : '/memories';
-    res.setHeader('Set-Cookie', `aevyra_drive_oauth_state=${oauthState.state}; Max-Age=600; HttpOnly; SameSite=Lax${IS_PRODUCTION ? '; Secure' : ''}`);
+    res.setHeader('Set-Cookie', `aevyra_drive_oauth_state=${oauthState.state}; Path=/api/drive/oauth/callback; Max-Age=600; HttpOnly; ${IS_PRODUCTION ? 'SameSite=None; Secure' : 'SameSite=Lax'}`);
     const params = new URLSearchParams({client_id: clientId, redirect_uri: redirectUri, response_type: 'code', access_type: 'offline', prompt: 'consent', scope: 'https://www.googleapis.com/auth/drive.file', state: oauthState.state, login_hint: typeof req.query.login_hint === 'string' ? req.query.login_hint.slice(0, 160) : ''});
     res.json({authorizationUrl: `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`, redirect});
   });
@@ -831,7 +834,9 @@ async function startServer() {
     const state = typeof req.query.state === 'string' ? req.query.state : '';
     const stored = driveOAuthStates.get(state);
     const cookieState = String(req.headers.cookie || '').match(/(?:^|; )aevyra_drive_oauth_state=([^;]+)/)?.[1] || '';
-    if (!isDriveOAuthStateValid(stored, state) || cookieState !== state) { redirectDriveCallback(res, 'error', 'state_invalid'); return; }
+    res.setHeader('Set-Cookie', `aevyra_drive_oauth_state=; Path=/api/drive/oauth/callback; Max-Age=0; HttpOnly; ${IS_PRODUCTION ? 'SameSite=None; Secure' : 'SameSite=Lax'}`);
+    const cookieCheckFailed = cookieState ? cookieState !== state : !IS_PRODUCTION;
+    if (!isDriveOAuthStateValid(stored, state) || cookieCheckFailed) { redirectDriveCallback(res, 'error', 'state_invalid'); return; }
     driveOAuthStates.delete(state);
     const code = typeof req.query.code === 'string' ? req.query.code : '';
     if (!code) { redirectDriveCallback(res, 'error', 'cancelled'); return; }
