@@ -1,4 +1,5 @@
 import {apiUrl} from '../api/apiBaseUrl';
+import {getAuthHeaders} from '../api/authHeaders';
 import {sanitizeHttpUrl} from '../../utils/common';
 import type {NearbyAnchor, NearbyAttraction, NearbyCategoryId} from '../../types';
 import type {NearbySearchResponse, NearbySearchResult} from '../../../../shared/nearbyContracts';
@@ -49,6 +50,7 @@ function toAttraction(result: NearbySearchResult): NearbyAttraction {
   const osmUrl = `https://www.openstreetmap.org/${result.providerRef}`;
   const address = result.formattedAddress || [result.city, result.district, result.state, result.postcode]
     .filter(Boolean).join(', ') || 'Address not provided by OpenStreetMap';
+  const isWikiFallback = Boolean(result.alternativeName && /wikipedia geosearch/i.test(result.alternativeName));
   return {
     id: result.id,
     name: result.name,
@@ -60,15 +62,19 @@ function toAttraction(result: NearbySearchResult): NearbyAttraction {
     matchedCategories: result.matchedCategories.map(asCategory),
     types: result.subcategory ? [result.subcategory] : [],
     openingHours: result.openingHours ? [result.openingHours] : undefined,
-    shortDescription: result.alternativeName ? `Also mapped as ${result.alternativeName}.` : undefined,
+    shortDescription: isWikiFallback
+      ? result.alternativeName
+      : result.alternativeName ? `Also mapped as ${result.alternativeName}.` : undefined,
     googleMapsUrl: osmUrl,
     websiteUrl: sanitizeHttpUrl(result.website),
     nationalPhoneNumber: readText(result.phone),
     source: 'osm',
     detailsLoaded: true,
-    externalMapUrl: osmUrl,
-    externalMapLabel: 'OpenStreetMap',
-    sourceAttribution: result.attribution,
+    externalMapUrl: isWikiFallback && result.website ? result.website : osmUrl,
+    externalMapLabel: isWikiFallback ? 'Wikipedia' : 'OpenStreetMap',
+    sourceAttribution: isWikiFallback
+      ? 'Wikipedia Geosearch (CC BY-SA) — fallback source'
+      : result.attribution,
     osmType: result.osmType,
     osmId: result.osmId,
     alternativeName: result.alternativeName,
@@ -83,12 +89,24 @@ async function request(options: OsmNearbySearchOptions): Promise<NearbyAttractio
   url.searchParams.set('lon', String(options.anchor.lng));
   url.searchParams.set('radiusKm', String(options.radiusKm));
   url.searchParams.set('category', options.category);
+  const timeoutController = new AbortController();
+  const timeoutId = globalThis.setTimeout(() => timeoutController.abort(), 12_000);
+  const onCallerAbort = () => timeoutController.abort();
+  options.signal?.addEventListener('abort', onCallerAbort, {once: true});
   let response: Response;
   try {
-    response = await fetch(url.toString(), {headers: {Accept: 'application/json'}, signal: options.signal});
+    const headers = await getAuthHeaders({Accept: 'application/json'});
+    response = await fetch(url.toString(), {headers, signal: timeoutController.signal});
   } catch (error) {
+    if (options.signal?.aborted) throw new DOMException('The operation was aborted.', 'AbortError');
+    if (timeoutController.signal.aborted) {
+      throw new OsmNearbySearchError('timeout', 'Nearby discovery timed out. Please retry.');
+    }
     if (error instanceof DOMException && error.name === 'AbortError') throw error;
     throw new OsmNearbySearchError('unavailable', 'OpenStreetMap nearby discovery is unavailable right now.');
+  } finally {
+    globalThis.clearTimeout(timeoutId);
+    options.signal?.removeEventListener('abort', onCallerAbort);
   }
   let payload: unknown;
   try { payload = await response.json(); } catch { payload = null; }

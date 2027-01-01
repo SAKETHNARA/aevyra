@@ -21,6 +21,7 @@ import {DashboardPage} from './pages/DashboardPage';
 import {ErrorBoundary} from './components/ui/ErrorBoundary';
 import {GuestMigrationPrompt} from './components/auth/GuestMigrationPrompt';
 import {AuthenticatedCloudSync} from './components/auth/AuthenticatedCloudSync';
+import {RequireAuth} from './components/auth/RequireAuth';
 
 const ExplorePage = lazy(() =>
   import('./pages/ExplorePage').then((m) => ({default: m.ExplorePage})),
@@ -171,26 +172,29 @@ export default function App() {
                       <ErrorBoundary fallback={<GlassRouteFallback />}>
                         <Suspense fallback={<GlassRouteFallback />}>
                           <Routes>
+                          {/* Public routes */}
                           <Route path="/" element={<HomePage />} />
-                          <Route path="/dashboard" element={<DashboardPage />} />
-                          <Route path="/explore" element={<ExplorePage />} />
-                          <Route path="/surprise" element={<SurpriseMePage />} />
-                          <Route path="/plan" element={<PlanTripPage />} />
-                          <Route path="/trips" element={<MyTripsPage />} />
-                          <Route path="/trips/:tripId/collaborate" element={<TripCollaborationPage />} />
-                          <Route path="/collaborate" element={<TripCollaborationPage />} />
-                          <Route path="/journey" element={<ActiveJourneyPage />} />
-                          <Route path="/journey/:tripId" element={<ActiveJourneyPage />} />
-                          <Route path="/memories" element={<MemoriesPage />} />
-                          <Route path="/expenses" element={<ExpensesPage />} />
-                          <Route path="/assistant" element={<AssistantPage />} />
                           <Route path="/policies" element={<PoliciesPage />} />
-                          <Route path="/profile" element={<ProfilePage />} />
-                          <Route path="/settings" element={<SettingsPage />} />
                           <Route path="/login" element={<LoginPage />} />
                           <Route path="/register" element={<RegisterPage />} />
                           <Route path="/auth/callback" element={<AuthCallbackPage />} />
                           <Route path="/reset-password" element={<PasswordResetPage />} />
+
+                          {/* Account-only protected platform routes */}
+                          <Route path="/dashboard" element={<RequireAuth><DashboardPage /></RequireAuth>} />
+                          <Route path="/explore" element={<RequireAuth><ExplorePage /></RequireAuth>} />
+                          <Route path="/surprise" element={<RequireAuth><SurpriseMePage /></RequireAuth>} />
+                          <Route path="/plan" element={<RequireAuth><PlanTripPage /></RequireAuth>} />
+                          <Route path="/trips" element={<RequireAuth><MyTripsPage /></RequireAuth>} />
+                          <Route path="/trips/:tripId/collaborate" element={<RequireAuth><TripCollaborationPage /></RequireAuth>} />
+                          <Route path="/collaborate" element={<RequireAuth><TripCollaborationPage /></RequireAuth>} />
+                          <Route path="/journey" element={<RequireAuth><ActiveJourneyPage /></RequireAuth>} />
+                          <Route path="/journey/:tripId" element={<RequireAuth><ActiveJourneyPage /></RequireAuth>} />
+                          <Route path="/memories" element={<RequireAuth><MemoriesPage /></RequireAuth>} />
+                          <Route path="/expenses" element={<RequireAuth><ExpensesPage /></RequireAuth>} />
+                          <Route path="/assistant" element={<RequireAuth><AssistantPage /></RequireAuth>} />
+                          <Route path="/profile" element={<RequireAuth><ProfilePage /></RequireAuth>} />
+                          <Route path="/settings" element={<RequireAuth><SettingsPage /></RequireAuth>} />
                           <Route path="*" element={<NotFoundPage />} />
                           </Routes>
                         </Suspense>

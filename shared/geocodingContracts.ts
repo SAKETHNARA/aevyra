@@ -11,7 +11,7 @@ export interface GeocodingBoundingBox {
 
 export interface DestinationSearchResult {
   id: string;
-  provider: 'osm';
+  provider: 'osm' | 'wikipedia';
   providerRef: string;
   name: string;
   formattedAddress: string;
@@ -23,7 +23,8 @@ export interface DestinationSearchResult {
   lng: number;
   boundingBox?: GeocodingBoundingBox;
   category: string;
-  attribution: typeof OSM_ATTRIBUTION;
+  aliases?: string[];
+  attribution: string;
 }
 
 export interface DestinationSearchResponse {

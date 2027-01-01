@@ -168,7 +168,7 @@ interface DriveConnectionIdentityRow { google_email?: string; root_folder_id?: s
 interface DriveObjectMetadata { id?: string; name?: string; mimeType?: string; parents?: string[]; owners?: Array<{emailAddress?: string}>; trashed?: boolean; }
 interface DriveMappingIds { mediaFileIds: string[]; tripFolderIds: string[]; }
 
-const SUPPORTED_DRIVE_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'video/mp4', 'video/quicktime', 'video/webm', 'video/x-m4v']);
+const SUPPORTED_DRIVE_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/heic', 'image/heif', 'image/avif', 'video/mp4', 'video/quicktime', 'video/webm', 'video/x-m4v']);
 // Keep buffering bounded for the free-hosting target. Original-quality files
 // are still sent to Drive; the limit is enforced before the body is accepted.
 export const MAX_DRIVE_UPLOAD_BYTES = 100 * 1024 * 1024;
@@ -282,8 +282,12 @@ function safeDriveError(error: unknown): {statusCode: number; status: string; er
   if (lower.includes('drive_root_unavailable') || lower.includes('drive_root_ownership')) return {statusCode: 409, status: 'DRIVE_ROOT_UNAVAILABLE', error: 'The existing Aevyra root folder is missing or inaccessible to this Google account. Existing mappings were preserved.'};
   if (lower.includes('drive_folder_mapping_unavailable') || lower.includes('drive_folder_mapping_ownership')) return {statusCode: 409, status: 'DRIVE_FOLDER_MAPPING_UNAVAILABLE', error: 'The existing trip folder is missing or inaccessible. Its mapping was preserved and no replacement folder was created.'};
   if (lower.includes('drive_file_mapping_unavailable') || lower.includes('drive_file_mapping_ownership')) return {statusCode: 409, status: 'DRIVE_FILE_MAPPING_UNAVAILABLE', error: 'The existing Drive file is missing or inaccessible. Its mapping was preserved and no replacement file was created.'};
+  if (lower.includes('drive_not_connected')) return {statusCode: 401, status: 'DRIVE_NOT_CONNECTED', error: 'Google Drive is not connected for this account. Please connect Google Drive.'};
   if (lower.includes('google_drive_404')) return {statusCode: 409, status: 'DRIVE_OBJECT_UNAVAILABLE', error: 'The Google Drive object is missing or inaccessible. This does not confirm deletion, and no Aevyra mapping was removed.'};
-  if (lower.includes('401') || lower.includes('invalid_grant') || lower.includes('unauthorized')) return {statusCode: 401, status: 'DRIVE_RECONNECT_REQUIRED', error: 'Google Drive authorization expired. Please reconnect Google Drive.'};
+  if (lower.includes('401') || lower.includes('invalid_grant') || lower.includes('google_refresh_400') || lower.includes('unauthorized')) return {statusCode: 401, status: 'DRIVE_RECONNECT_REQUIRED', error: 'Google Drive authorization expired. Please reconnect Google Drive.'};
+  if (lower.includes('google_drive_429') || lower.includes('rate_limit')) return {statusCode: 429, status: 'DRIVE_RATE_LIMITED', error: 'Google Drive rate limit reached. Please wait a moment and retry.'};
+  if (lower.includes('drive_token_update_failed') || lower.includes('drive_media_db_') || lower.includes('drive_folder_db_') || lower.includes('trip_ownership_db_')) return {statusCode: 503, status: 'DRIVE_METADATA_UNAVAILABLE', error: 'Unable to update Google Drive backup metadata right now. Please retry shortly.'};
+  if (lower.includes('timeout') || lower.includes('aborted')) return {statusCode: 504, status: 'DRIVE_TIMEOUT', error: 'Google Drive upload timed out. Please retry with a smaller file or better connection.'};
   if (lower.includes('403') || lower.includes('quota')) return {statusCode: 503, status: 'DRIVE_LIMIT', error: 'Google Drive rejected the request or storage quota is unavailable.'};
   return {statusCode: 502, status: 'DRIVE_UPSTREAM_ERROR', error: 'Google Drive is temporarily unavailable.'};
 }
@@ -568,7 +572,15 @@ async function loadDriveConnection(auth: AuthenticatedRequest): Promise<{connect
   }
   const refreshToken = decryptDriveToken(connection.encrypted_refresh_token, auth.userId);
   const response = await fetch('https://oauth2.googleapis.com/token', {method: 'POST', headers: {'Content-Type': 'application/x-www-form-urlencoded'}, body: new URLSearchParams({client_id: process.env.VITE_GOOGLE_DRIVE_CLIENT_ID?.trim() || '', client_secret: process.env.GOOGLE_DRIVE_CLIENT_SECRET?.trim() || '', refresh_token: refreshToken, grant_type: 'refresh_token'}), signal: AbortSignal.timeout(10_000)});
-  if (!response.ok) throw new Error(`GOOGLE_REFRESH_${response.status}`);
+  if (!response.ok) {
+    let oauthErrorCode = '';
+    try {
+      const payload = (await response.json()) as {error?: unknown};
+      if (typeof payload.error === 'string') oauthErrorCode = payload.error.trim().toLowerCase();
+    } catch { /* sanitized status is sufficient */ }
+    if (oauthErrorCode === 'invalid_grant') throw new Error('GOOGLE_REFRESH_INVALID_GRANT');
+    throw new Error(`GOOGLE_REFRESH_${response.status}`);
+  }
   const token = (await response.json()) as {access_token?: unknown; expires_in?: unknown};
   if (typeof token.access_token !== 'string') throw new Error('GOOGLE_REFRESH_MISSING_ACCESS');
   const nextExpiresAt = new Date(Date.now() + (typeof token.expires_in === 'number' ? token.expires_in : 3600) * 1000).toISOString();
@@ -595,6 +607,20 @@ async function findOwnedTrip(auth: AuthenticatedRequest, tripLocalId: string): P
 async function revokeDriveToken(token: string): Promise<boolean> {
   const response = await fetch('https://oauth2.googleapis.com/revoke', {method: 'POST', headers: {'Content-Type': 'application/x-www-form-urlencoded'}, body: new URLSearchParams({token}), signal: AbortSignal.timeout(10_000)});
   return response.ok;
+}
+
+async function requireSupabaseAuth(req: Request, res: Response, next: () => void) {
+  try {
+    const auth = await authenticateSupabaseRequest(req);
+    if (!auth) {
+      res.status(401).json({error: 'Sign in to use Aevyra place discovery.', status: 'AUTH_REQUIRED'});
+      return;
+    }
+    res.locals.supabaseUser = auth;
+    next();
+  } catch {
+    res.status(401).json({error: 'Sign in to use Aevyra place discovery.', status: 'AUTH_REQUIRED'});
+  }
 }
 
 function apiRateLimiter(req: Request, res: Response, next: () => void) {
@@ -685,7 +711,7 @@ async function startServer() {
     res.json({provider: 'groq', model: process.env.GROQ_MODEL?.trim() || 'openai/gpt-oss-120b', configured: Boolean(process.env.GROQ_API_KEY?.trim()), fallback: 'deterministic-offline'});
   });
 
-  app.get('/api/places/search', async (req: Request, res: Response) => {
+  app.get('/api/places/search', requireSupabaseAuth, async (req: Request, res: Response) => {
     try {
       const result = await nominatimSearch.search(req.query.q);
       res.json(result);
@@ -709,7 +735,22 @@ async function startServer() {
     }
   });
 
-  app.get('/api/places/nearby', async (req: Request, res: Response) => {
+  app.get('/api/places/reverse', requireSupabaseAuth, async (req: Request, res: Response) => {
+    try {
+      const result = await nominatimSearch.reverse(req.query.lat, req.query.lon ?? req.query.lng);
+      res.json({provider: 'nominatim', result, attribution: '© OpenStreetMap contributors'});
+    } catch (error) {
+      if (error instanceof NominatimSearchError) {
+        const status = error.code === 'INVALID_QUERY' ? 400 : error.code === 'UPSTREAM_RATE_LIMITED' ? 429 : error.code === 'UPSTREAM_TIMEOUT' ? 504 : 503;
+        if (error.retryAfterMs) res.setHeader('Retry-After', String(Math.max(1, Math.ceil(error.retryAfterMs / 1_000))));
+        res.status(status).json({error: error.message, status: error.code});
+        return;
+      }
+      res.status(503).json({error: 'Reverse geocoding is temporarily unavailable.', status: 'UNAVAILABLE'});
+    }
+  });
+
+  app.get('/api/places/nearby', requireSupabaseAuth, async (req: Request, res: Response) => {
     try {
       const result = await overpassNearby.search({
         lat: req.query.lat,
@@ -740,7 +781,7 @@ async function startServer() {
     }
   });
 
-  app.get('/api/places/discover', async (req: Request, res: Response) => {
+  app.get('/api/places/discover', requireSupabaseAuth, async (req: Request, res: Response) => {
     try {
       const result = await tripDiscovery.discover({
         query: req.query.q,
@@ -911,14 +952,16 @@ async function startServer() {
         return text.replace(/[\x00-\x1f\x7f]/g, '').trim();
       };
       const fileName = headerText('x-aevyra-file-name').slice(0, 180);
-      const mimeType = String(req.headers['x-aevyra-mime-type'] || req.headers['content-type'] || 'application/octet-stream').trim().slice(0, 120);
+      const rawMimeType = String(req.headers['x-aevyra-mime-type'] || req.headers['content-type'] || 'application/octet-stream');
+      const mimeType = rawMimeType.split(';')[0].trim().toLowerCase().slice(0, 120);
       const tripLocalId = String(req.headers['x-aevyra-trip-id'] || '').trim().slice(0, 120) || null;
       const tripTitle = headerText('x-aevyra-trip-title').slice(0, 120) || 'Trip';
       const memoryLocalId = String(req.headers['x-aevyra-memory-id'] || '').trim().slice(0, 120);
       const buffer = Buffer.isBuffer(req.body) ? req.body : Buffer.from([]);
       if (!fileName || !memoryLocalId || buffer.length === 0) { res.status(400).json({error: 'File name, memory id and file content are required.', status: 'INVALID_ARGUMENT'}); return; }
       if (!isSafeDriveFileName(fileName)) { res.status(400).json({error: 'The file name is invalid.', status: 'INVALID_ARGUMENT'}); return; }
-      if (!SUPPORTED_DRIVE_MIME_TYPES.has(mimeType) || buffer.length > MAX_DRIVE_UPLOAD_BYTES) { res.status(413).json({error: 'Only supported image/video files up to 200 MB are allowed.', status: 'FILE_LIMIT'}); return; }
+      if (!SUPPORTED_DRIVE_MIME_TYPES.has(mimeType)) { res.status(415).json({error: 'Unsupported file format. Upload JPEG, PNG, WebP, GIF, HEIC, HEIF, AVIF, MP4, MOV, WebM, or M4V files.', status: 'UNSUPPORTED_MEDIA_TYPE'}); return; }
+      if (buffer.length > MAX_DRIVE_UPLOAD_BYTES) { res.status(413).json({error: 'File exceeds the 100 MB Google Drive backup limit.', status: 'FILE_LIMIT'}); return; }
 
       stage = 'media_metadata_lookup';
       const existing = await supabaseRest<DriveMediaRow[]>(auth, `drive_media?user_id=eq.${encodeURIComponent(auth.userId)}&memory_local_id=eq.${encodeURIComponent(memoryLocalId)}&select=drive_file_id,file_name,mime_type,byte_size&limit=1`);

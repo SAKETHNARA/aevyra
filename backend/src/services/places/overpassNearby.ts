@@ -324,36 +324,358 @@ export function createOverpassNearbyService(options: OverpassOptions = {}) {
     } finally { processing = false; }
   };
 
+  // Fallback Wikipedia Geosearch enrichment with real descriptions, strict
+  // settlement/admin filtering, accurate category classification, and ranking.
+  const SETTLEMENT_NOISE_RE = /\b(constituency|lok sabha|vidhan sabha|assembly|division|district|subdistrict|taluk|tehsil|mandal|railway station|metro station|bus station|bus stand|airport|municipal|municipality|corporation|ward|colony|neighbourhood|neighborhood|suburb|residential|town in|village in|hamlet in|city in|locality in|census town|gram panchayat|school in|college in|university in|hospital in|vidyalaya|higher secondary|high school|secondary school|primary school|senior secondary|public school|politician|indian film|cricketer|actor|actress|road in|highway|street in|flyover)\b/i;
+
+  function classifyAttractionFromText(title: string, desc: string): {
+    categories: NearbySearchCategory[];
+    subcategory: string;
+    rankScore: number;
+  } {
+    const text = `${title} ${desc}`.toLowerCase();
+    const cats = new Set<NearbySearchCategory>(['all']);
+    let subcategory = 'landmark';
+    let rankScore = 30;
+
+    if (/\b(fort|palace|mahal|citadel|castle|charminar|chariot|ruins|heritage|archaeological|stepwell|baoli|tomb|mausoleum|memorial|monument|gateway|gate)\b/.test(text)) {
+      cats.add('historical');
+      cats.add('cultural');
+      subcategory = 'monument';
+      rankScore = 95;
+    }
+    if (/\b(national park|wildlife sanctuary|bird sanctuary|wildlife|tiger reserve|biodiversity|botanical|safari|sanctuary|forest)\b/.test(text) && !/\b(temple|mandir|masjid|mosque|church|cathedral|gurudwara|shrine|dargah)\b/.test(text)) {
+      cats.add('forests_wildlife');
+      if (subcategory === 'landmark') subcategory = 'nature_reserve';
+      rankScore = Math.max(rankScore, 80);
+    }
+    if (/\b(temple|mandir|masjid|mosque|church|cathedral|gurudwara|shrine|monastery|stupa|dargah|ashram|jyotirlinga|pilgrimage|worship|devasthanam|devalayam|matha)\b/.test(text)) {
+      cats.add('temples_spiritual');
+      cats.add('cultural');
+      if (subcategory === 'landmark') subcategory = 'place_of_worship';
+      rankScore = Math.max(rankScore, 90);
+    }
+    if (/\b(museum|gallery|planetarium|science centre|science center|exhibition)\b/.test(text)) {
+      cats.add('museums');
+      cats.add('cultural');
+      if (subcategory === 'landmark') subcategory = 'museum';
+      rankScore = Math.max(rankScore, 88);
+    }
+    if (/\b(waterfall|falls|cascade|borra caves|cave|caves|rock-cut)\b/.test(text)) {
+      cats.add('waterfalls');
+      cats.add('adventure');
+      if (subcategory === 'landmark') subcategory = 'natural_attraction';
+      rankScore = Math.max(rankScore, 86);
+    }
+    if (/\b(viewpoint|sunset|sunrise|peak|hill|hills|mountain|valley|ghat|gorge|ridge|plateau)\b/.test(text)) {
+      cats.add('scenic_viewpoints');
+      cats.add('mountains_hills');
+      if (subcategory === 'landmark') subcategory = 'viewpoint';
+      rankScore = Math.max(rankScore, 82);
+    }
+    if (/\b(national park|wildlife|tiger reserve|bird sanctuary|biodiversity|botanical|safari|forest)\b/.test(text)) {
+      cats.add('forests_wildlife');
+      if (subcategory === 'landmark') subcategory = 'nature_reserve';
+      rankScore = Math.max(rankScore, 80);
+    }
+    if (/\b(beach|coast|cove|bay|lighthouse|promenade)\b/.test(text)) {
+      cats.add('beaches');
+      if (subcategory === 'landmark') subcategory = 'beach';
+      rankScore = Math.max(rankScore, 80);
+    }
+    if (/\b(lake|reservoir|dam|riverfront|ghats|garden|gardens|park|zoo|amusement|theme park|water park)\b/.test(text)) {
+      cats.add('gardens_parks');
+      if (subcategory === 'landmark') subcategory = 'park';
+      rankScore = Math.max(rankScore, 74);
+    }
+    if (/\b(bazaar|market|shopping|mall|handicraft)\b/.test(text)) {
+      cats.add('shopping');
+      if (subcategory === 'landmark') subcategory = 'market';
+      rankScore = Math.max(rankScore, 60);
+    }
+    if (/\b(tourism|tourist|attraction|landmark|iconic|unesco|world heritage)\b/.test(text)) {
+      rankScore = Math.max(rankScore, 92);
+    }
+
+    return {categories: [...cats], subcategory, rankScore};
+  }
+
+  function normalizePlaceNameForDedupe(value: string): string {
+    return value
+      .toLowerCase()
+      .replace(/,.*$/, '')
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function isSamePhysicalPlace(
+    a: {name: string; lat: number; lng: number},
+    b: {name: string; lat: number; lng: number},
+  ): boolean {
+    const dist = haversineKm(a.lat, a.lng, b.lat, b.lng);
+    if (dist <= 0.08) return true;
+    const normA = normalizePlaceNameForDedupe(a.name);
+    const normB = normalizePlaceNameForDedupe(b.name);
+    if (!normA || !normB) return false;
+    return dist <= 0.4 && (normA === normB || normA.includes(normB) || normB.includes(normA));
+  }
+
+  async function fetchWikipediaGeosearchPoint(
+    lat: number,
+    lng: number,
+    radiusMeters: number,
+    limit: number,
+  ): Promise<Array<{pageid?: number; title?: string; lat?: number; lon?: number; dist?: number}>> {
+    const url = new URL('https://en.wikipedia.org/w/api.php');
+    url.searchParams.set('action', 'query');
+    url.searchParams.set('list', 'geosearch');
+    url.searchParams.set('gscoord', `${lat}|${lng}`);
+    url.searchParams.set('gsradius', String(radiusMeters));
+    url.searchParams.set('gslimit', String(limit));
+    url.searchParams.set('format', 'json');
+    const resp = await fetchImpl(url.toString(), {
+      headers: {'Accept': 'application/json', 'User-Agent': userAgent},
+      signal: AbortSignal.timeout(4_000),
+    });
+    if (!resp.ok) return [];
+    const payload = await resp.json() as {
+      query?: {geosearch?: Array<{pageid?: number; title?: string; lat?: number; lon?: number; dist?: number}>};
+    };
+    return Array.isArray(payload.query?.geosearch) ? payload.query.geosearch : [];
+  }
+
+  async function fetchWikipediaGeosearchFallback(query: NearbySearchQuery): Promise<NearbySearchResponse> {
+    const singleRadiusM = Math.min(10_000, Math.max(1_000, Math.round(query.radiusKm * 1_000)));
+    const points: Array<[number, number]> = [[query.lat, query.lng]];
+    // Wikipedia Geosearch caps gsradius at 10 km per point. Scale the sample ring
+    // smoothly with radius so large / rural / remote searches never miss landmarks:
+    //   <= 10 km: 1 point (center)
+    //   10-35 km: 5 points (center + 4 cardinal)
+    //   > 35 km:  9 points (center + 4 cardinal + 4 diagonal)
+    if (query.radiusKm > 10) {
+      const offsetKm = Math.min(query.radiusKm * 0.55, 22);
+      const latRad = (query.lat * Math.PI) / 180;
+      const dLat = offsetKm / 111.32;
+      const dLng = offsetKm / (111.32 * Math.max(0.1, Math.cos(latRad)));
+      points.push(
+        [query.lat + dLat, query.lng],
+        [query.lat - dLat, query.lng],
+        [query.lat, query.lng + dLng],
+        [query.lat, query.lng - dLng],
+      );
+      if (query.radiusKm > 35) {
+        const diagScale = 0.7071;
+        points.push(
+          [query.lat + dLat * diagScale, query.lng + dLng * diagScale],
+          [query.lat + dLat * diagScale, query.lng - dLng * diagScale],
+          [query.lat - dLat * diagScale, query.lng + dLng * diagScale],
+          [query.lat - dLat * diagScale, query.lng - dLng * diagScale],
+        );
+      }
+    }
+
+    const batches = await Promise.allSettled(
+      points.map(([pLat, pLng]) => fetchWikipediaGeosearchPoint(pLat, pLng, singleRadiusM, 50)),
+    );
+    const byPageId = new Map<number, {pageid?: number; title?: string; lat?: number; lon?: number; dist?: number}>();
+    for (const batch of batches) {
+      if (batch.status !== 'fulfilled') continue;
+      for (const item of batch.value) {
+        if (typeof item.pageid === 'number' && !byPageId.has(item.pageid)) {
+          byPageId.set(item.pageid, item);
+        }
+      }
+    }
+    const items = [...byPageId.values()];
+    if (items.length === 0) {
+      throw new OverpassNearbyError('UPSTREAM_UNAVAILABLE', 'Nearby discovery is temporarily unavailable.');
+    }
+    const candidateItems = items.filter((item) => {
+      const title = cleanText(item.title, 180);
+      const pageId = typeof item.pageid === 'number' && Number.isInteger(item.pageid) ? item.pageid : undefined;
+      return Boolean(title && pageId !== undefined && !SETTLEMENT_NOISE_RE.test(title));
+    });
+
+    // Batched metadata fetch in chunks of 50 (Wikipedia API max per request).
+    const descByPageId = new Map<number, string>();
+    const chunks: Array<typeof candidateItems> = [];
+    for (let i = 0; i < candidateItems.length; i += 50) {
+      chunks.push(candidateItems.slice(i, i + 50));
+    }
+    await Promise.allSettled(
+      chunks.map(async (chunk) => {
+        const metaUrl = new URL('https://en.wikipedia.org/w/api.php');
+        metaUrl.searchParams.set('action', 'query');
+        metaUrl.searchParams.set('prop', 'description|extracts');
+        metaUrl.searchParams.set('exintro', '1');
+        metaUrl.searchParams.set('explaintext', '1');
+        metaUrl.searchParams.set('exsentences', '1');
+        metaUrl.searchParams.set('pageids', chunk.map((i) => String(i.pageid)).join('|'));
+        metaUrl.searchParams.set('format', 'json');
+        const metaResp = await fetchImpl(metaUrl.toString(), {
+          headers: {'Accept': 'application/json', 'User-Agent': userAgent},
+          signal: AbortSignal.timeout(3_500),
+        });
+        if (!metaResp.ok) return;
+        const metaJson = await metaResp.json() as {
+          query?: {pages?: Record<string, {pageid?: number; description?: string; extract?: string}>};
+        };
+        for (const page of Object.values(metaJson.query?.pages ?? {})) {
+          if (typeof page.pageid !== 'number') continue;
+          const text = cleanText(page.description || page.extract, 220);
+          if (text) descByPageId.set(page.pageid, text);
+        }
+      }),
+    );
+
+    const ranked: Array<{result: NearbySearchResult; score: number}> = [];
+    for (const item of candidateItems) {
+      const title = cleanText(item.title, 180);
+      const lat = finite(item.lat, INDIA_BOUNDS.south, INDIA_BOUNDS.north);
+      const lng = finite(item.lon, INDIA_BOUNDS.west, INDIA_BOUNDS.east);
+      const pageId = typeof item.pageid === 'number' && Number.isInteger(item.pageid) ? item.pageid : undefined;
+      if (!title || lat === undefined || lng === undefined || pageId === undefined) continue;
+      const description = descByPageId.get(pageId) ?? '';
+      if (SETTLEMENT_NOISE_RE.test(title) || (description && SETTLEMENT_NOISE_RE.test(description))) {
+        continue;
+      }
+      const distKm = Math.round(haversineKm(query.lat, query.lng, lat, lng) * 100) / 100;
+      if (distKm > query.radiusKm + 0.001) continue;
+
+      const classified = classifyAttractionFromText(title, description);
+      // Require recognizable attraction relevance when description is present
+      // to avoid surfacing unrelated settlements/buildings.
+      if (description && classified.rankScore < 60 && query.category === 'all') {
+        continue;
+      }
+      if (query.category !== 'all' && !classified.categories.includes(query.category)) {
+        continue;
+      }
+
+      const result: NearbySearchResult = {
+        id: `osm:node/${pageId}`,
+        provider: 'overpass',
+        osmType: 'node',
+        osmId: String(pageId),
+        providerRef: `node/${pageId}`,
+        name: title,
+        alternativeName: description
+          ? `${description} (Wikipedia Geosearch fallback — CC BY-SA)`
+          : 'Source: Wikipedia Geosearch (CC BY-SA) · Overpass fallback',
+        lat,
+        lng,
+        distanceKm: distKm,
+        category: query.category === 'all' ? CATEGORY_LABELS[classified.categories.find((c) => c !== 'all') ?? 'all'] : CATEGORY_LABELS[query.category],
+        subcategory: classified.subcategory,
+        matchedCategories: classified.categories,
+        website: `https://en.wikipedia.org/?curid=${pageId}`,
+        attribution: OSM_NEARBY_ATTRIBUTION,
+      };
+      // Deduplicate same physical place by name + proximity (never name alone).
+      if (ranked.some((existing) => isSamePhysicalPlace(existing.result, result))) continue;
+      ranked.push({result, score: classified.rankScore});
+    }
+
+    ranked.sort((a, b) => b.score - a.score || a.result.distanceKm - b.result.distanceKm || a.result.name.localeCompare(b.result.name));
+    return {
+      provider: 'overpass',
+      query,
+      results: ranked.slice(0, MAX_RESULTS).map((entry) => entry.result),
+      attribution: OSM_NEARBY_ATTRIBUTION,
+    };
+  }
+
+  const allowLiveWikiFallback = !options.fetchImpl && !options.endpoint && !options.endpoints;
+
   async function raceEndpoints(query: NearbySearchQuery): Promise<NearbySearchResponse> {
     if (endpoints.length === 1) {
       return fetchAndNormalize(endpoints[0], query);
     }
+    const startMs = Date.now();
+    const raceTimeoutMs = allowLiveWikiFallback ? Math.min(timeoutMs, 5_000) : timeoutMs;
     const mirrorControllers = endpoints.map(() => new AbortController());
     const overallTimeout = setTimeout(() => {
       for (const c of mirrorControllers) c.abort();
-    }, timeoutMs);
+    }, raceTimeoutMs);
+
+    // Hedge Wikipedia Geosearch in parallel after 2s in live mode so slow/504
+    // Overpass mirrors never push total latency past the 12s client timeout.
+    let wikiHedgeTimer: ReturnType<typeof setTimeout> | undefined;
     let settled = false;
+
+    const overpassRace = Promise.any(
+      endpoints.map((endpoint, idx) =>
+        fetchAndNormalize(endpoint, query, mirrorControllers[idx].signal).catch((error) => {
+          if (!settled) logUpstreamFailure(endpoint, error);
+          throw error;
+        }),
+      ),
+    );
+
+    if (!allowLiveWikiFallback) {
+      try {
+        const winner = await overpassRace;
+        settled = true;
+        for (const c of mirrorControllers) c.abort();
+        return winner;
+      } catch (aggregateError) {
+        const errors = aggregateError instanceof AggregateError ? aggregateError.errors : [aggregateError];
+        const rateLimited = errors.find((e) => e instanceof OverpassNearbyError && e.code === 'UPSTREAM_RATE_LIMITED');
+        if (rateLimited) throw rateLimited;
+        const invalidResponse = errors.find((e) => e instanceof OverpassNearbyError && e.code === 'INVALID_RESPONSE');
+        if (invalidResponse) throw invalidResponse;
+        const firstOverpass = errors.find((e) => e instanceof OverpassNearbyError);
+        throw firstOverpass ?? new OverpassNearbyError('UPSTREAM_UNAVAILABLE', 'Nearby discovery is temporarily unavailable.');
+      } finally {
+        clearTimeout(overallTimeout);
+      }
+    }
+
+    const wikiHedge = new Promise<NearbySearchResponse>((resolve, reject) => {
+      wikiHedgeTimer = setTimeout(() => {
+        if (settled) {
+          reject(new Error('skipped'));
+          return;
+        }
+        fetchWikipediaGeosearchFallback(query)
+          .then((res) => {
+            if (res.results.length > 0) resolve(res);
+            else reject(new Error('wiki-empty'));
+          })
+          .catch(reject);
+      }, 1_800);
+    });
+
     try {
-      const winner = await Promise.any(
-        endpoints.map((endpoint, idx) =>
-          fetchAndNormalize(endpoint, query, mirrorControllers[idx].signal).catch((error) => {
-            if (!settled) logUpstreamFailure(endpoint, error);
-            throw error;
-          }),
-        ),
-      );
+      const winner = await Promise.any([overpassRace, wikiHedge]);
       settled = true;
       for (const c of mirrorControllers) c.abort();
+      console.info('[nearby-discovery] ok', {
+        source: winner.results[0]?.alternativeName?.includes('Wikipedia Geosearch') ? 'wikipedia_fallback' : 'overpass',
+        category: query.category,
+        radiusKm: query.radiusKm,
+        count: winner.results.length,
+        ms: Date.now() - startMs,
+      });
       return winner;
-    } catch (aggregateError) {
-      const errors = aggregateError instanceof AggregateError ? aggregateError.errors : [aggregateError];
-      const rateLimited = errors.find((e) => e instanceof OverpassNearbyError && e.code === 'UPSTREAM_RATE_LIMITED');
-      if (rateLimited) throw rateLimited;
-      const invalidResponse = errors.find((e) => e instanceof OverpassNearbyError && e.code === 'INVALID_RESPONSE');
-      if (invalidResponse) throw invalidResponse;
-      const firstOverpass = errors.find((e) => e instanceof OverpassNearbyError);
-      throw firstOverpass ?? new OverpassNearbyError('UPSTREAM_UNAVAILABLE', 'Nearby discovery is temporarily unavailable.');
+    } catch {
+      try {
+        const fallback = await fetchWikipediaGeosearchFallback(query);
+        console.info('[nearby-discovery] fallback', {
+          source: 'wikipedia_fallback',
+          category: query.category,
+          radiusKm: query.radiusKm,
+          count: fallback.results.length,
+          ms: Date.now() - startMs,
+        });
+        return fallback;
+      } catch (wikiErr) {
+        console.warn('[overpass-nearby] wikipedia fallback failed:', wikiErr instanceof Error ? wikiErr.message : wikiErr);
+      }
+      throw new OverpassNearbyError('UPSTREAM_UNAVAILABLE', 'Nearby discovery is temporarily unavailable.');
     } finally {
+      if (wikiHedgeTimer !== undefined) clearTimeout(wikiHedgeTimer);
       clearTimeout(overallTimeout);
     }
   }

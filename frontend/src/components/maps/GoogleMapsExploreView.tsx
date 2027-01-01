@@ -1,6 +1,6 @@
 import {browserMapKey, browserMapId} from '../../services/maps/browserConfig';
 import {apiUrl} from '../../services/api/apiBaseUrl';
-import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {sanitizeHttpUrl} from '../../utils/common';
 import {
   APILoadingStatus,
@@ -60,6 +60,7 @@ import type {
   NearbyCategoryId,
 } from '../../types';
 import type {DestinationSearchResult} from '../../../../shared/geocodingContracts';
+import type {SelectedMapPin} from '../../services/maps/mapProvider';
 
 export interface LatLngBoundsLiteralShape {
   north: number;
@@ -213,10 +214,32 @@ interface GroundedMapsResult {
   places: GroundedPlaceSource[];
 }
 
+const FallbackLiveMap = lazy(() =>
+  import('./MapLibreExploreView').then((module) => ({default: module.MapLibreExploreView})),
+);
+
 const groundingResultCache: Record<string, GroundedMapsResult> = {};
+const groundingCacheExpiresAt: Record<string, number> = {};
 const groundingInFlight: Record<string, Promise<GroundedMapsResult>> = {};
 const groundingCooldownUntil: Record<string, number> = {};
+const GROUNDING_CACHE_TTL_MS = 10 * 60_000;
+const GROUNDING_CACHE_LIMIT = 64;
 const GROUNDING_COOLDOWN_MS = 30_000;
+const GROUNDING_MAX_COOLDOWN_MS = 120_000;
+let globalGroundingCooldownUntil = 0;
+let globalGroundingBackoffStep = 0;
+
+function writeGroundingCache(key: string, value: GroundedMapsResult): void {
+  groundingResultCache[key] = value;
+  groundingCacheExpiresAt[key] = Date.now() + GROUNDING_CACHE_TTL_MS;
+  const keys = Object.keys(groundingResultCache);
+  while (keys.length > GROUNDING_CACHE_LIMIT) {
+    const oldest = keys.shift();
+    if (!oldest) break;
+    delete groundingResultCache[oldest];
+    delete groundingCacheExpiresAt[oldest];
+  }
+}
 
 interface MapsLibraryLike {
   Circle: new (options: Record<string, unknown>) => {
@@ -259,6 +282,11 @@ interface GoogleMapsExploreViewProps {
   onSearchThisArea?: (lat: number, lng: number) => void;
   onNearbyAttractionUpdated?: (attraction: NearbyAttraction) => void;
   mapFocus?: {lat: number; lon: number; label: string; nonce: number} | null;
+  selectedPin?: SelectedMapPin | null;
+  userGpsLocation?: {lat: number; lng: number; accuracyMeters?: number} | null;
+  onMapClick?: (lat: number, lng: number) => void;
+  enableGroundingGuide?: boolean;
+  forceMapLibre?: boolean;
   heightClass?: string;
 }
 
@@ -2093,6 +2121,11 @@ export function GoogleMapsExploreView({
   onSearchThisArea,
   onNearbyAttractionUpdated,
   mapFocus = null,
+  selectedPin = null,
+  userGpsLocation = null,
+  onMapClick,
+  enableGroundingGuide = false,
+  forceMapLibre = false,
   heightClass = 'h-[430px] sm:h-[490px] lg:h-[520px]',
 }: GoogleMapsExploreViewProps) {
   const {prefs, resolvedDark} = useTheme();
@@ -2569,12 +2602,26 @@ export function GoogleMapsExploreView({
       queryText: string,
       forceRetry = false,
     ) => {
-      const requestKey = `${destId}|${queryText}`;
+      const requestKey = `${destId}|${queryText.trim().toLowerCase()}`;
       if (forceRetry) {
         delete latchedErrorRef.current[requestKey];
         delete groundingCooldownUntil[requestKey];
       }
 
+      const now = Date.now();
+      const moduleCached = groundingResultCache[requestKey];
+      const moduleExpires = groundingCacheExpiresAt[requestKey] ?? 0;
+      if (moduleCached && moduleExpires > now) {
+        cacheRef.current[requestKey] = moduleCached;
+        setGroundingData(moduleCached);
+        setGroundingError(null);
+        setGroundingLoading(false);
+        return;
+      }
+      if (moduleCached) {
+        delete groundingResultCache[requestKey];
+        delete groundingCacheExpiresAt[requestKey];
+      }
       if (cacheRef.current[requestKey]) {
         setGroundingData(cacheRef.current[requestKey]);
         setGroundingError(null);
@@ -2582,8 +2629,11 @@ export function GoogleMapsExploreView({
         return;
       }
 
-      const cooldownUntil = groundingCooldownUntil[requestKey] ?? 0;
-      if (cooldownUntil > Date.now()) {
+      const cooldownUntil = Math.max(
+        groundingCooldownUntil[requestKey] ?? 0,
+        globalGroundingCooldownUntil,
+      );
+      if (cooldownUntil > now) {
         setGroundingData(null);
         setGroundingError(
           'Live Google Maps grounding is temporarily unavailable due to rate limits. Please retry shortly.',
@@ -2603,7 +2653,7 @@ export function GoogleMapsExploreView({
       setGroundingLoading(true);
       setGroundingError(null);
 
-      let pending = inFlightRef.current[requestKey];
+      let pending = groundingInFlight[requestKey] ?? inFlightRef.current[requestKey];
       if (!pending) {
         pending = (async () => {
           const res = await fetch(apiUrl('/api/maps-grounding'), {
@@ -2625,24 +2675,40 @@ export function GoogleMapsExploreView({
             status?: string;
           };
 
+          if (res.status === 429) {
+            const retryHeader = Number(res.headers.get('retry-after'));
+            const retryMs = Number.isFinite(retryHeader) && retryHeader > 0
+              ? Math.min(retryHeader * 1_000, GROUNDING_MAX_COOLDOWN_MS)
+              : Math.min(GROUNDING_COOLDOWN_MS * (2 ** globalGroundingBackoffStep), GROUNDING_MAX_COOLDOWN_MS);
+            globalGroundingBackoffStep = Math.min(globalGroundingBackoffStep + 1, 2);
+            globalGroundingCooldownUntil = Date.now() + retryMs;
+            groundingCooldownUntil[requestKey] = globalGroundingCooldownUntil;
+            throw new Error(
+              payload.error || 'Too many requests — live Google Maps grounding is paused briefly. Please retry shortly.',
+            );
+          }
+
           if (!res.ok) {
             throw new Error(
               payload.error || 'Unable to retrieve live Google Maps insights right now.',
             );
           }
 
+          globalGroundingBackoffStep = 0;
           return {
             summary: payload.summary ?? '',
             places: Array.isArray(payload.places) ? payload.places : [],
           };
         })();
 
+        groundingInFlight[requestKey] = pending;
         inFlightRef.current[requestKey] = pending;
       }
 
       try {
         const result = await pending;
         cacheRef.current[requestKey] = result;
+        writeGroundingCache(requestKey, result);
         setGroundingData(result);
         setGroundingError(null);
       } catch (err) {
@@ -2653,7 +2719,18 @@ export function GoogleMapsExploreView({
         const rateLimited =
           isQuotaError(err) || /too many requests|rate limit|retry shortly/i.test(message);
         if (rateLimited) {
-          groundingCooldownUntil[requestKey] = Date.now() + GROUNDING_COOLDOWN_MS;
+          if (globalGroundingCooldownUntil <= Date.now()) {
+            const retryMs = Math.min(
+              GROUNDING_COOLDOWN_MS * (2 ** globalGroundingBackoffStep),
+              GROUNDING_MAX_COOLDOWN_MS,
+            );
+            globalGroundingBackoffStep = Math.min(globalGroundingBackoffStep + 1, 2);
+            globalGroundingCooldownUntil = Date.now() + retryMs;
+          }
+          groundingCooldownUntil[requestKey] = Math.max(
+            groundingCooldownUntil[requestKey] ?? 0,
+            globalGroundingCooldownUntil,
+          );
           latchedErrorRef.current[requestKey] =
             'Live Google Maps grounding is temporarily unavailable due to rate limits. Please retry shortly.';
         } else {
@@ -2662,6 +2739,7 @@ export function GoogleMapsExploreView({
         setGroundingData((current) => (rateLimited ? current : null));
         setGroundingError(latchedErrorRef.current[requestKey]);
       } finally {
+        delete groundingInFlight[requestKey];
         delete inFlightRef.current[requestKey];
         setGroundingLoading(false);
       }
@@ -2670,7 +2748,7 @@ export function GoogleMapsExploreView({
   );
 
   useEffect(() => {
-    if (!groundingTargetId || !groundingTargetName) return;
+    if (!enableGroundingGuide || !groundingTargetId || !groundingTargetName) return;
     void executeGroundingFetch(
       groundingTargetId,
       groundingTargetName,
@@ -2681,6 +2759,7 @@ export function GoogleMapsExploreView({
       false,
     );
   }, [
+    enableGroundingGuide,
     groundingTargetId,
     groundingTargetName,
     groundingTargetRegion,
@@ -2734,24 +2813,88 @@ export function GoogleMapsExploreView({
   }, [selectedDestination?.id, searchedPlaces.length]);
 
   const showSearchedMarkers = searchedPlaces.length > 0;
+  const useMapLibre = !apiKey || forceMapLibre;
+
+  useEffect(() => {
+    if (useMapLibre) {
+      onMapsLibsReady?.({placesLib: null, routesLib: null});
+    }
+  }, [useMapLibre, onMapsLibsReady]);
 
   return (
     <div className="space-y-4">
-      {!apiKey ? (
-        <div
-          className={`relative w-full ${heightClass} rounded-2xl aevyra-glass-medium aevyra-card-glow border-[var(--glass-gold-border)] overflow-hidden`}
-          aria-label="Interactive Google Maps India Explorer"
+      {useMapLibre ? (
+        <Suspense
+          fallback={
+            <div
+              className={`relative w-full ${heightClass} rounded-[var(--radius-glass)] aevyra-glass-medium aevyra-card-glow border-[var(--glass-border-strong)] flex items-center justify-center text-xs text-[var(--text-secondary)]`}
+              aria-label="Loading interactive map"
+            >
+              Loading interactive map…
+            </div>
+          }
         >
-          <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center space-y-2">
-            <Compass className="w-8 h-8 text-[var(--accent-text)]" aria-hidden="true" />
-            <p className="font-display text-lg font-semibold text-[var(--text-primary)]">
-              Curated destination map is active
-            </p>
-            <p className="text-xs text-[var(--text-secondary)] max-w-sm leading-relaxed">
-              Explore the curated India catalog and select a destination to view its coordinates.
-            </p>
-          </div>
-        </div>
+          <FallbackLiveMap
+            markers={[
+              ...destinations.map((dest) => ({
+                id: dest.id,
+                label: dest.name,
+                subtitle: `${dest.state} · ${dest.category}`,
+                lat: dest.coordinates.lat,
+                lng: dest.coordinates.lng,
+              })),
+              ...nearbyAttractions.map((attr, idx) => ({
+                id: attr.id,
+                label: attr.name,
+                subtitle: attr.categoryLabel,
+                lat: attr.lat,
+                lng: attr.lng,
+                stepNumber: idx + 1,
+              })),
+            ]}
+            selectedId={selectedNearbyAttraction?.id ?? nearbyAnchor?.id ?? selectedDestination?.id}
+            focusMarkerId={selectedNearbyAttraction?.id ?? null}
+            nearbyAnchor={
+              nearbyAnchor?.source === 'gps'
+                ? nearbyAnchor
+                : mapFocus
+                  ? {
+                      id: nearbyAnchor?.id ?? `focus:${mapFocus.nonce}`,
+                      name: mapFocus.label,
+                      lat: mapFocus.lat,
+                      lng: mapFocus.lon,
+                      source: 'searched',
+                    }
+                  : nearbyAnchor
+            }
+            selectedPin={selectedPin}
+            userGpsLocation={userGpsLocation}
+            onMapClick={onMapClick}
+            nearbyCount={nearbyAttractions.length}
+            nearbyRadiusKm={nearbyRadiusKm}
+            nearbyLabel={
+              nearbyAnchor?.source === 'gps'
+                ? 'Nearby · Your Current Location'
+                : nearbyAnchor?.source === 'searched'
+                  ? `Nearby · ${nearbyAnchor.name}`
+                  : 'Nearby · Selected Map Area'
+            }
+            showInternalSearchBar={false}
+            searchValue=""
+            onSearchValueChange={() => {}}
+            onSearchSubmit={async () => true}
+            onFallbackToVector={() => {}}
+            onSelectMarker={(id) => {
+              const attr = nearbyAttractions.find((a) => a.id === id);
+              if (attr) {
+                onSelectNearbyAttraction?.(attr);
+                return;
+              }
+              onSelectDestination(id);
+            }}
+            heightClass={heightClass}
+          />
+        </Suspense>
       ) : (
         <APIProvider
           apiKey={apiKey}
@@ -2881,6 +3024,13 @@ export function GoogleMapsExploreView({
                 streetViewControl={false}
                 mapTypeControl={false}
                 fullscreenControl={false}
+                onClick={(ev) => {
+                  if (!onMapClick) return;
+                  const latLng = (ev as unknown as {detail?: {latLng?: {lat: number; lng: number} | null}}).detail?.latLng;
+                  if (!latLng || !Number.isFinite(latLng.lat) || !Number.isFinite(latLng.lng)) return;
+                  if (latLng.lat < 6.0 || latLng.lat > 37.5 || latLng.lng < 67.8 || latLng.lng > 97.8) return;
+                  onMapClick(latLng.lat, latLng.lng);
+                }}
                 onIdle={(ev) => handleMapIdle(ev as unknown as {map?: {getCenter?: () => LatLngLike | null | undefined}})}
                 internalUsageAttributionIds={['gmp_mcp_codeassist_v1_aistudio']}
               >
@@ -2931,6 +3081,25 @@ export function GoogleMapsExploreView({
                     haloColor={currentLocationHalo}
                     borderColor={pinOnAccent}
                   />
+                )}
+
+                {/* Temporary marker for directly clicked or searched locations (independent of Nearby Locations) */}
+                {selectedPin && Number.isFinite(selectedPin.lat) && Number.isFinite(selectedPin.lng) && (
+                  <AdvancedMarker
+                    position={{lat: selectedPin.lat, lng: selectedPin.lng}}
+                    title={
+                      selectedPin.name ??
+                      `${selectedPin.lat.toFixed(5)}, ${selectedPin.lng.toFixed(5)}`
+                    }
+                    zIndex={60}
+                  >
+                    <Pin
+                      background="#e11d48"
+                      borderColor="#ffffff"
+                      glyphColor="#ffffff"
+                      scale={1.15}
+                    />
+                  </AdvancedMarker>
                 )}
 
                 {/* Nearby Attractions Markers */}

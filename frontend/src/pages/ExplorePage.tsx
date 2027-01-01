@@ -34,6 +34,7 @@ import {
   type NearbyDiscoveryStatus,
   type SearchedIndiaPlace,
 } from '../components/maps/GoogleMapsExploreView';
+import type {MapMarker, SelectedMapPin} from '../services/maps/mapProvider';
 import {NearbyAttractionCard} from '../components/maps/NearbyAttractionCard';
 import {NearbyFiltersBar} from '../components/maps/NearbyFiltersBar';
 import {PlaceInformationPanel} from '../components/places/PlaceInformationPanel';
@@ -55,6 +56,7 @@ import {
 import {
   candidateFromCuratedDestination,
   candidateFromNearbyAttraction,
+  candidateFromSearchedIndiaPlace,
 } from '../services/itinerary/candidateMappers';
 import {
   CinematicBackground,
@@ -71,13 +73,16 @@ import {usePlaceInfo} from '../store/placeInfoStore';
 import {useTheme} from '../store/themeStore';
 import {isGoogleMapsAvailable} from '../services/maps/browserConfig';
 import {type ExploreMapEngine} from '../services/maps/exploreMapEngine';
-import {searchOSMDestinations, type OSMSearchErrorKind} from '../services/maps/osmSearch';
+import {getCachedOSMDestinations, reverseGeocodeIndia, searchOSMDestinations, type OSMSearchErrorKind} from '../services/maps/osmSearch';
+import {rankLocationSuggestions, type LocationSuggestionLike} from '../services/maps/fuzzyLocationSearch';
+import {createLocationSearchIndex} from '../services/maps/locationIndex';
+import {VERIFIED_LOCATION_ALIASES} from '../services/maps/locationAliases';
 import {OsmNearbySearchError, searchOsmNearby} from '../services/maps/osmNearby';
-import type {MapMarker} from '../services/maps/mapProvider';
 import {
   discoverTripCandidates,
   getCandidateVerificationSummary,
   isAbortError,
+  isDiscoveryNotFoundError,
   type GroundedDiscoveryCandidate,
 } from '../services/itinerary/groundedPlannerClient';
 import type {DestinationSearchResult} from '../../../shared/geocodingContracts';
@@ -103,6 +108,32 @@ const CATEGORIES: Array<{
   {id: 'Coastal', label: 'Coastal', icon: Waves},
   {id: 'Urban Culture', label: 'Urban Culture', icon: Building2},
 ];
+
+interface SelectedMapLocation {
+  id: string;
+  name: string | null;
+  address: string | null;
+  lat: number;
+  lng: number;
+  category?: string;
+  source: 'map_click' | 'search';
+  loading?: boolean;
+  attribution?: string;
+}
+
+function curatedDestinationsAsSearchResults(): LocationSuggestionLike[] {
+  return SAMPLE_DESTINATIONS.map((dest) => ({
+    id: `dest:${dest.id}`,
+    name: dest.name,
+    formattedAddress: `${dest.name}, ${dest.state}, India`,
+    lat: dest.coordinates.lat,
+    lng: dest.coordinates.lng,
+    city: dest.name,
+    state: dest.state,
+    category: dest.category,
+    attribution: 'Curated destination catalog',
+  }));
+}
 
 function createAnchorFromDestination(dest: Destination): NearbyAnchor {
   return {
@@ -144,7 +175,11 @@ export function ExplorePage() {
 
   const {prefs} = useTheme();
   const canUseGoogleMaps = isGoogleMapsAvailable;
-  const [mapEngine] = useState<ExploreMapEngine>('google');
+  const [mapEngine, setMapEngine] = useState<ExploreMapEngine>(() => {
+    const requested = searchParams.get('engine');
+    if (requested === 'google' && canUseGoogleMaps) return 'google';
+    return 'maplibre';
+  });
   const isCuratedMap = false;
   const [query, setQuery] = useState(initialQuery);
   const [category, setCategory] = useState<'All' | DestinationCategory>('All');
@@ -153,7 +188,7 @@ export function ExplorePage() {
   const [selectedId, setSelectedId] = useState<string>(initialSelected);
   const [mobileView, setMobileView] = useState<'list' | 'map'>('list');
   const [searchedPlace, setSearchedPlace] = useState<SearchedIndiaPlace | null>(null);
-  const [osmSearchResults, setOsmSearchResults] = useState<DestinationSearchResult[]>([]);
+  const [osmSearchResults, setOsmSearchResults] = useState<LocationSuggestionLike[]>([]);
   const [selectedOsmResult, setSelectedOsmResult] = useState<DestinationSearchResult | null>(null);
   const [osmSearchFeedback, setOsmSearchFeedback] = useState<{
     state: 'idle' | 'loading' | 'no-results' | 'error' | 'unavailable';
@@ -182,6 +217,13 @@ export function ExplorePage() {
   const [nearbyAnchor, setNearbyAnchor] = useState<NearbyAnchor>(() =>
     createAnchorFromDestination(initialAnchorDest),
   );
+  const [selectedMapLocation, setSelectedMapLocation] = useState<SelectedMapLocation | null>(null);
+  const [searchDropdownOpen, setSearchDropdownOpen] = useState(false);
+  const [userGpsLocation, setUserGpsLocation] = useState<{
+    lat: number;
+    lng: number;
+    accuracyMeters?: number;
+  } | null>(null);
   const [mapFocus, setMapFocus] = useState<{
     lat: number;
     lon: number;
@@ -218,6 +260,8 @@ export function ExplorePage() {
   }>({placesLib: null, routesLib: null});
   const osmNearbyGenerationRef = useRef(0);
   const osmNearbyAbortRef = useRef<AbortController | null>(null);
+  const lastAutoOsmKeyRef = useRef<string>('');
+  const reverseGeoGenerationRef = useRef(0);
 
   const {isSaved, isVisited, toggleSaved, toggleVisited} = useSavedDestinations();
   const {openAddToItineraryModal, removeStopFromItinerary, isStopInItinerary} =
@@ -227,25 +271,34 @@ export function ExplorePage() {
   const prevQParamRef = useRef<string | null>(searchParams.get('q'));
 
   const activateGoogleMaps = useCallback(() => {
+    if (!canUseGoogleMaps) return;
+    setMapEngine('google');
     setSearchParams((prev) => {
       if (prev.get('engine') === 'google') return prev;
       const next = new URLSearchParams(prev);
       next.set('engine', 'google');
       return next;
     });
-  }, [setSearchParams]);
+  }, [canUseGoogleMaps, setSearchParams]);
 
   const selectMapEngine = useCallback(
-    (_nextEngine: ExploreMapEngine) => {
+    (nextEngine: ExploreMapEngine) => {
+      const resolved: ExploreMapEngine =
+        nextEngine === 'google' && canUseGoogleMaps ? 'google' : 'maplibre';
+      setMapEngine(resolved);
       setSearchParams((prev) => {
         const next = new URLSearchParams(prev);
-        next.set('engine', 'google');
+        next.set('engine', resolved);
         return next;
       });
-      setSearchedPlace((previous) => previous?.source === 'google' ? previous : null);
-      setSelectedOsmResult(null);
+      if (resolved === 'google') {
+        setSearchedPlace((previous) => previous?.source === 'google' ? previous : null);
+        setSelectedOsmResult(null);
+      } else {
+        setMapsLibs({placesLib: null, routesLib: null});
+      }
     },
-    [setSearchParams],
+    [canUseGoogleMaps, setSearchParams],
   );
 
   useEffect(() => {
@@ -387,6 +440,7 @@ export function ExplorePage() {
     osmNearbyGenerationRef.current += 1;
     setOsmNearbyRawAttractions([]);
     setOsmNearbyStatus({state: 'idle'});
+    lastAutoOsmKeyRef.current = '';
   }, []);
 
   // Sync Nearby Anchor automatically when user selects a place in Google Maps search
@@ -455,10 +509,17 @@ export function ExplorePage() {
     [nearbySourceAttractions, nearbyFilters],
   );
 
-  const filteredOsmNearbyAttractions = useMemo(
-    () => applyNearbyFilters(osmNearbyRawAttractions, nearbyFilters),
-    [nearbyFilters, osmNearbyRawAttractions],
-  );
+  const filteredOsmNearbyAttractions = useMemo(() => {
+    const anchorNorm = nearbyAnchor.name.toLowerCase().replace(/,.*$/, '').replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+    const withoutAnchorSelf = osmNearbyRawAttractions.filter((item) => {
+      if (nearbyAnchor.source !== 'searched') return true;
+      const itemNorm = item.name.toLowerCase().replace(/,.*$/, '').replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+      if (!anchorNorm || !itemNorm) return true;
+      // Exclude exact searched city/town self-record from nearby attractions
+      return !(itemNorm === anchorNorm && item.distanceKm < 1.5);
+    });
+    return applyNearbyFilters(withoutAnchorSelf, nearbyFilters);
+  }, [nearbyAnchor.name, nearbyAnchor.source, nearbyFilters, osmNearbyRawAttractions]);
 
   const visibleNearbyAttractions = useMemo(
     () => filteredNearbyAttractions.slice(0, visibleCount),
@@ -547,7 +608,7 @@ export function ExplorePage() {
     setSearchParams((previous) => {
       const next = new URLSearchParams(previous);
       next.set('q', result.name);
-      next.set('engine', 'google');
+      next.set('engine', mapEngine);
       next.delete('lat');
       next.delete('lng');
       next.delete('anchorName');
@@ -560,7 +621,7 @@ export function ExplorePage() {
       nonce: Date.now(),
     });
     setMobileView('map');
-  }, [clearOsmNearby, setSearchParams]);
+  }, [clearOsmNearby, mapEngine, setSearchParams]);
 
   const handleToggleGoogleMaps = () => {
     selectMapEngine('google');
@@ -617,6 +678,59 @@ export function ExplorePage() {
     }
   }, [nearbyAnchor, nearbyFilters.category, nearbyFilters.radiusKm, osmNearbyStatus.state]);
 
+  // Automatically fetch live OpenStreetMap nearby attractions in MapLibre mode
+  // whenever the anchor coordinates, search radius, or category changes.
+  useEffect(() => {
+    if (mapEngine !== 'maplibre') return;
+    if (!Number.isFinite(nearbyAnchor.lat) || !Number.isFinite(nearbyAnchor.lng)) return;
+    const key = `${nearbyAnchor.lat.toFixed(3)}|${nearbyAnchor.lng.toFixed(3)}|${nearbyFilters.radiusKm}|${nearbyFilters.category}`;
+    if (lastAutoOsmKeyRef.current === key) return;
+
+    const timer = window.setTimeout(() => {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        setOsmNearbyStatus({state: 'unavailable', message: 'You are offline. Reconnect to discover nearby attractions.'});
+        return;
+      }
+      lastAutoOsmKeyRef.current = key;
+      const generation = ++osmNearbyGenerationRef.current;
+      osmNearbyAbortRef.current?.abort();
+      const controller = new AbortController();
+      osmNearbyAbortRef.current = controller;
+      setOsmNearbyStatus({state: 'loading', message: `Discovering places around ${nearbyAnchor.name}...`});
+
+      void searchOsmNearby({
+        anchor: nearbyAnchor,
+        radiusKm: nearbyFilters.radiusKm,
+        category: nearbyFilters.category,
+        signal: controller.signal,
+      })
+        .then((attractions) => {
+          if (controller.signal.aborted || generation !== osmNearbyGenerationRef.current) return;
+          setOsmNearbyRawAttractions(attractions);
+          setVisibleCount(INITIAL_VISIBLE_ATTRACTIONS);
+          setSelectedNearbyId((previous) =>
+            previous && attractions.some((item) => item.id === previous) ? previous : null,
+          );
+          setOsmNearbyStatus({
+            state: attractions.length > 0 ? 'success' : 'empty',
+            message: attractions.length > 0
+              ? `${attractions.length} attractions found within ${nearbyFilters.radiusKm} km of ${nearbyAnchor.name}.`
+              : `No mapped attractions found within ${nearbyFilters.radiusKm} km of ${nearbyAnchor.name}.`,
+          });
+        })
+        .catch((error) => {
+          if (controller.signal.aborted || isAbortError(error) || generation !== osmNearbyGenerationRef.current) return;
+          lastAutoOsmKeyRef.current = '';
+          const message = error instanceof Error ? error.message : 'Nearby discovery is temporarily unavailable.';
+          setOsmNearbyStatus({state: 'unavailable', message});
+        });
+    }, 250);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [mapEngine, nearbyAnchor, nearbyFilters.category, nearbyFilters.radiusKm]);
+
   const handleNearbyDiscovered = useCallback((attractions: NearbyAttraction[]) => {
     setNearbyRawAttractions(attractions);
     setVisibleCount(INITIAL_VISIBLE_ATTRACTIONS);
@@ -663,20 +777,31 @@ export function ExplorePage() {
   }, []);
 
   const handleRequestGps = useCallback(() => {
+    if (gpsLoading) return;
     if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
       setGpsMessage('Location services are not supported in this browser.');
       return;
     }
 
     setGpsLoading(true);
-    setGpsMessage(null);
+    setGpsMessage('Requesting your current location...');
 
     navigator.geolocation.getCurrentPosition(
       (position) => {
         setGpsLoading(false);
-        const {latitude, longitude} = position.coords;
+        const {latitude, longitude, accuracy} = position.coords;
+        if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+          setGpsMessage('Received invalid GPS coordinates. Please try again or search a city.');
+          return;
+        }
+        const accuracyMeters =
+          typeof accuracy === 'number' && Number.isFinite(accuracy) && accuracy > 0
+            ? Math.round(accuracy)
+            : undefined;
         const inIndia =
           latitude >= 6.0 && latitude <= 37.5 && longitude >= 67.8 && longitude <= 97.8;
+
+        setUserGpsLocation({lat: latitude, lng: longitude, accuracyMeters});
 
         if (!inIndia) {
           setGpsMessage(
@@ -690,15 +815,28 @@ export function ExplorePage() {
         setSelectedNearbyId(null);
         setNearbyRawAttractions([]);
         setVisibleCount(INITIAL_VISIBLE_ATTRACTIONS);
+        lastAutoOsmKeyRef.current = '';
         setNearbyAnchor({
-          id: `gps:${latitude.toFixed(3)},${longitude.toFixed(3)}`,
+          id: `gps:${latitude.toFixed(4)},${longitude.toFixed(4)}`,
           name: 'Your Current Location',
-          subtitle: 'Live GPS Position in India',
+          subtitle: accuracyMeters
+            ? `Live GPS Position (±${accuracyMeters} m)`
+            : 'Live GPS Position (accuracy unavailable)',
           lat: latitude,
           lng: longitude,
           source: 'gps',
         });
-      setGpsMessage('Centered nearby attractions discovery on your current GPS location.');
+        setMapFocus({
+          lat: latitude,
+          lon: longitude,
+          label: 'Your Current Location',
+          nonce: Date.now(),
+        });
+        setGpsMessage(
+          accuracyMeters
+            ? `Centered on your GPS location (±${accuracyMeters} m). Refreshing nearby attractions...`
+            : 'Centered on your GPS location (accuracy unavailable). Refreshing nearby attractions...',
+        );
       },
       (err) => {
         setGpsLoading(false);
@@ -706,15 +844,17 @@ export function ExplorePage() {
           setGpsMessage(
             'Location permission was declined. You can search any Indian city or pan the map and tap "Search This Area".',
           );
+        } else if (err.code === err.POSITION_UNAVAILABLE) {
+          setGpsMessage('Location services appear disabled or unavailable. Enable GPS and try again.');
         } else if (err.code === err.TIMEOUT) {
           setGpsMessage('Location lookup timed out. Please try again or search a city.');
         } else {
           setGpsMessage('Unable to detect your current location right now.');
         }
       },
-      {enableHighAccuracy: false, timeout: 10000, maximumAge: 60000},
+      {enableHighAccuracy: true, timeout: 10000, maximumAge: 30000},
     );
-  }, []);
+  }, [gpsLoading]);
 
   const handleSearchThisArea = useCallback((lat: number, lng: number) => {
     setSearchedPlace(null);
@@ -723,15 +863,131 @@ export function ExplorePage() {
     setNearbyRawAttractions([]);
     setVisibleCount(INITIAL_VISIBLE_ATTRACTIONS);
     setGpsMessage(null);
+    lastAutoOsmKeyRef.current = '';
     setNearbyAnchor({
-      id: `area:${lat.toFixed(3)},${lng.toFixed(3)}`,
+      id: `area:${lat.toFixed(4)},${lng.toFixed(4)}`,
       name: 'Selected Map Area',
-      subtitle: 'Custom Map Center in India',
+      subtitle: `${lat.toFixed(3)}°N, ${lng.toFixed(3)}°E · Resolving location…`,
       lat,
       lng,
       source: 'map_area',
     });
+    setMapFocus({lat, lon: lng, label: 'Selected Map Area', nonce: Date.now()});
+
+    const revGen = ++reverseGeoGenerationRef.current;
+    void reverseGeocodeIndia(lat, lng).then((place) => {
+      if (revGen !== reverseGeoGenerationRef.current || !place) return;
+      const friendlyName =
+        [place.city, place.state].filter(Boolean).join(', ') ||
+        place.name ||
+        'Selected Map Area';
+      setNearbyAnchor((prev) =>
+        prev.source === 'map_area' && Math.abs(prev.lat - lat) < 0.001 && Math.abs(prev.lng - lng) < 0.001
+          ? {...prev, name: friendlyName, subtitle: place.formattedAddress}
+          : prev,
+      );
+    });
   }, []);
+
+  // Direct map-click selection: drops a temporary selected-location marker and
+  // reverse-geocodes it WITHOUT modifying Nearby Locations.
+  const handleMapClickSelection = useCallback((lat: number, lng: number) => {
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+    if (lat < 6.0 || lat > 37.5 || lng < 67.8 || lng > 97.8) return;
+    const pinId = `pin:${lat.toFixed(5)},${lng.toFixed(5)}`;
+    setSearchDropdownOpen(false);
+    setSelectedMapLocation({
+      id: pinId,
+      name: null,
+      address: null,
+      lat,
+      lng,
+      source: 'map_click',
+      loading: true,
+    });
+
+    const revGen = ++reverseGeoGenerationRef.current;
+    void reverseGeocodeIndia(lat, lng).then((place) => {
+      if (revGen !== reverseGeoGenerationRef.current) return;
+      setSelectedMapLocation((prev) => {
+        if (!prev || prev.id !== pinId) return prev;
+        if (!place) {
+          return {
+            ...prev,
+            name: null,
+            address: null,
+            category: 'Coordinates',
+            loading: false,
+            attribution: 'Selected map coordinates',
+          };
+        }
+        return {
+          ...prev,
+          name: place.name || null,
+          address: place.formattedAddress || null,
+          category: place.category || 'Location in India',
+          loading: false,
+          attribution: place.attribution || 'OpenStreetMap · Nominatim',
+        };
+      });
+    });
+  }, []);
+
+  // Select any OSM or curated search result directly without modifying Nearby Locations.
+  const handlePickLocationSearchResult = useCallback((result: LocationSuggestionLike) => {
+    setSearchDropdownOpen(false);
+    setQuery(result.name);
+    setSelectedMapLocation({
+      id: result.id,
+      name: result.name || null,
+      address: result.formattedAddress || null,
+      lat: result.lat,
+      lng: result.lng,
+      category: result.category || 'Location in India',
+      source: 'search',
+      loading: false,
+      attribution: result.attribution || 'OpenStreetMap · Nominatim',
+    });
+    setMapFocus({
+      lat: result.lat,
+      lon: result.lng,
+      label: result.name,
+      nonce: Date.now(),
+    });
+    setMobileView('map');
+  }, []);
+
+  const handleAddSelectedLocationToItinerary = useCallback(() => {
+    if (!selectedMapLocation) return;
+    const coordLabel = `${selectedMapLocation.lat.toFixed(6)}, ${selectedMapLocation.lng.toFixed(6)}`;
+    const displayName = selectedMapLocation.name?.trim() || coordLabel;
+    openAddToItineraryModal(
+      candidateFromSearchedIndiaPlace(
+        {
+          id: selectedMapLocation.id,
+          name: displayName,
+          formattedAddress: selectedMapLocation.address || `India (${coordLabel})`,
+          lat: selectedMapLocation.lat,
+          lng: selectedMapLocation.lng,
+          primaryType: selectedMapLocation.category || (selectedMapLocation.name ? 'Location in India' : 'Map Coordinates'),
+          googleMapsUrl: `https://www.openstreetmap.org/?mlat=${selectedMapLocation.lat}&mlon=${selectedMapLocation.lng}#map=16/${selectedMapLocation.lat}/${selectedMapLocation.lng}`,
+        },
+        selectedMapLocation.source === 'search' ? 'search' : 'map-marker',
+      ),
+    );
+  }, [openAddToItineraryModal, selectedMapLocation]);
+
+  const selectedMapPin = useMemo<SelectedMapPin | null>(() => {
+    if (!selectedMapLocation) return null;
+    return {
+      id: selectedMapLocation.id,
+      name: selectedMapLocation.name,
+      address: selectedMapLocation.address,
+      lat: selectedMapLocation.lat,
+      lng: selectedMapLocation.lng,
+      source: selectedMapLocation.source,
+    };
+  }, [selectedMapLocation]);
 
   const handleToggleAttractionItinerary = useCallback(
     (attraction: NearbyAttraction) => {
@@ -946,7 +1202,9 @@ export function ExplorePage() {
         attribution: [],
         warnings: [],
         loading: false,
-        error: error instanceof Error ? error.message : 'Discovery is temporarily unavailable.',
+        error: isDiscoveryNotFoundError(error)
+          ? 'Live place discovery is unavailable on this server right now. Showing curated destinations instead.'
+          : error instanceof Error ? error.message : 'Discovery is temporarily unavailable.',
       });
     } finally {
       if (generation === discoverGenerationRef.current) {
@@ -994,6 +1252,75 @@ export function ExplorePage() {
       window.clearTimeout(timer);
     };
   }, [autoDiscover, query]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Intelligent partial-spelling & typo-tolerant suggestions after 3+ characters.
+  // Combines cached OSM results, curated catalog, and debounced live India-wide search
+  // without modifying Nearby Locations.
+  useEffect(() => {
+    const trimmed = query.trim();
+    if (trimmed.length < 3) {
+      osmSearchAbortRef.current?.abort();
+      setOsmSearchResults([]);
+      setOsmSearchFeedback({state: 'idle', message: null});
+      return;
+    }
+
+    const localIndex = createLocationSearchIndex([
+      ...VERIFIED_LOCATION_ALIASES,
+      ...getCachedOSMDestinations(),
+      ...curatedDestinationsAsSearchResults(),
+    ]);
+    const instantMatches = localIndex.search(trimmed, 8);
+    if (instantMatches.length > 0) {
+      setOsmSearchResults(instantMatches);
+      setOsmSearchFeedback({state: 'idle', message: null});
+    } else {
+      setOsmSearchFeedback({state: 'loading', message: null});
+    }
+
+    const timer = window.setTimeout(() => {
+      const gen = ++osmSearchGenerationRef.current;
+      osmSearchAbortRef.current?.abort();
+      const controller = new AbortController();
+      osmSearchAbortRef.current = controller;
+
+      void searchOSMDestinations(trimmed, controller.signal)
+        .then((remoteResults) => {
+          if (controller.signal.aborted || gen !== osmSearchGenerationRef.current) return;
+          const mergedIndex = createLocationSearchIndex([
+            ...VERIFIED_LOCATION_ALIASES,
+            ...remoteResults,
+            ...getCachedOSMDestinations(),
+            ...curatedDestinationsAsSearchResults(),
+          ]);
+          const ranked = mergedIndex.search(trimmed, 8);
+          const finalResults = ranked.length > 0 ? ranked : remoteResults.slice(0, 8);
+          setOsmSearchResults(finalResults);
+          setOsmSearchFeedback({
+            state: finalResults.length > 0 ? 'idle' : 'no-results',
+            message: finalResults.length > 0
+              ? null
+              : `No matching location found in India for "${trimmed}". Try another spelling or click directly on the map to pin exact coordinates and add them to your itinerary.`,
+          });
+        })
+        .catch((error) => {
+          if (controller.signal.aborted || isAbortError(error) || gen !== osmSearchGenerationRef.current) return;
+          if (instantMatches.length > 0) {
+            setOsmSearchFeedback({state: 'idle', message: null});
+            return;
+          }
+          const kind = error instanceof Error && 'kind' in error ? (error as Error & {kind?: OSMSearchErrorKind}).kind : 'unavailable';
+          setOsmSearchFeedback({
+            state: kind === 'rate_limited' || kind === 'timeout' ? 'unavailable' : 'error',
+            message: error instanceof Error ? error.message : 'Location search is temporarily unavailable.',
+          });
+        });
+    }, 350);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [query]);
 
   useEffect(() => {
     return () => {
@@ -1129,7 +1456,11 @@ export function ExplorePage() {
       const osmResult = [...osmSearchResults, ...(selectedOsmResult ? [selectedOsmResult] : [])]
         .find((result) => result.id === target.id);
       if (osmResult) {
-        handleSelectOsmSearchResult(osmResult);
+        if ('provider' in osmResult && osmResult.provider === 'osm') {
+          handleSelectOsmSearchResult(osmResult as DestinationSearchResult);
+        } else {
+          handlePickLocationSearchResult(osmResult);
+        }
         return;
       }
       if (window.innerWidth < 1024) {
@@ -1138,7 +1469,7 @@ export function ExplorePage() {
         setMobileView('map');
       }
     },
-    [detailsAttraction, handleSelectOsmSearchResult, handleShowAttractionOnMap, osmSearchResults, selectedOsmResult],
+    [detailsAttraction, handlePickLocationSearchResult, handleSelectOsmSearchResult, handleShowAttractionOnMap, osmSearchResults, selectedOsmResult],
   );
 
   const heroDestination = selectedDestination ?? SAMPLE_DESTINATIONS[0];
@@ -1220,12 +1551,58 @@ export function ExplorePage() {
               onSubmit={(event) => {
                 event.preventDefault();
                 const trimmed = query.trim();
-                if (trimmed.length >= 2) {
-                  void runBackendDiscovery(trimmed, {scrollOnSuccess: true});
-                  nearbyExplorerRef.current?.scrollIntoView({behavior: 'smooth', block: 'start'});
+                if (trimmed.length < 3) {
+                  setSearchDropdownOpen(false);
+                  setOsmSearchFeedback({
+                    state: trimmed.length > 0 ? 'invalid' as 'error' : 'idle',
+                    message: trimmed.length > 0 ? 'Type at least 3 characters to search locations.' : null,
+                  });
+                  return;
                 }
+                setSearchDropdownOpen(true);
+                const gen = ++osmSearchGenerationRef.current;
+                osmSearchAbortRef.current?.abort();
+                const controller = new AbortController();
+                osmSearchAbortRef.current = controller;
+                setOsmSearchFeedback({state: 'loading', message: null});
+                void searchOSMDestinations(trimmed, controller.signal)
+                  .then((remoteResults) => {
+                    if (controller.signal.aborted || gen !== osmSearchGenerationRef.current) return;
+                    const merged = [...VERIFIED_LOCATION_ALIASES, ...remoteResults, ...getCachedOSMDestinations(), ...curatedDestinationsAsSearchResults()];
+                    const ranked = rankLocationSuggestions(trimmed, merged, 8);
+                    const finalResults = ranked.length > 0 ? ranked : remoteResults.slice(0, 8);
+                    setOsmSearchResults(finalResults);
+                    setOsmSearchFeedback({
+                      state: finalResults.length > 0 ? 'idle' : 'no-results',
+                      message: finalResults.length > 0
+                        ? null
+                        : `No matching location found in India for "${trimmed}". Try another spelling or click directly on the map to pin exact coordinates and add them to your itinerary.`,
+                    });
+                    if (finalResults.length > 0) {
+                      handlePickLocationSearchResult(finalResults[0]);
+                    }
+                  })
+                  .catch((error) => {
+                    if (controller.signal.aborted || isAbortError(error) || gen !== osmSearchGenerationRef.current) return;
+                    const localFallback = rankLocationSuggestions(
+                      trimmed,
+                      [...VERIFIED_LOCATION_ALIASES, ...getCachedOSMDestinations(), ...curatedDestinationsAsSearchResults()],
+                      8,
+                    );
+                    if (localFallback.length > 0) {
+                      setOsmSearchResults(localFallback);
+                      setOsmSearchFeedback({state: 'idle', message: null});
+                      handlePickLocationSearchResult(localFallback[0]);
+                      return;
+                    }
+                    const kind = error instanceof Error && 'kind' in error ? (error as Error & {kind?: OSMSearchErrorKind}).kind : 'unavailable';
+                    setOsmSearchFeedback({
+                      state: kind === 'rate_limited' || kind === 'timeout' ? 'unavailable' : 'error',
+                      message: error instanceof Error ? error.message : 'Location search is temporarily unavailable.',
+                    });
+                  });
               }}
-              className="flex flex-1 min-w-0 items-center gap-2"
+              className="relative flex flex-1 min-w-0 items-center gap-2"
             >
               <div role="search" className="relative flex-1 min-w-0">
                 <MapPin
@@ -1235,26 +1612,105 @@ export function ExplorePage() {
                 <input
                   type="text"
                   value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Escape' && query) {
-                      setQuery('');
+                  onFocus={() => {
+                    if (query.trim().length >= 3 && osmSearchResults.length > 0) setSearchDropdownOpen(true);
+                  }}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setQuery(next);
+                    if (next.trim().length >= 3) {
+                      setSearchDropdownOpen(true);
+                    } else {
+                      setSearchDropdownOpen(false);
+                      setOsmSearchResults([]);
+                      setOsmSearchFeedback({state: 'idle', message: null});
                     }
                   }}
-                  placeholder="Search any city, town, village, monument, or place in India..."
-                  aria-label="Search any city, town, village, monument, or place in India"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      if (searchDropdownOpen) {
+                        setSearchDropdownOpen(false);
+                      } else if (query) {
+                        setQuery('');
+                      }
+                    }
+                  }}
+                  placeholder="Search any city, village, road, address, landmark, or place in India..."
+                  aria-label="Search any city, village, road, address, landmark, or place in India"
                   inputMode="search"
                   className="w-full min-h-[44px] pl-9 pr-11 py-2 rounded-xl aevyra-glass-light border border-[var(--glass-border)] text-xs sm:text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--border-focus)] focus:ring-2 focus:ring-[var(--border-focus)]/40 transition-colors"
                 />
                 {query && (
                   <button
                     type="button"
-                    onClick={() => setQuery('')}
+                    onClick={() => {
+                      setQuery('');
+                      setSearchDropdownOpen(false);
+                      setOsmSearchResults([]);
+                      setOsmSearchFeedback({state: 'idle', message: null});
+                    }}
                     aria-label="Clear search query"
                     className="absolute right-0.5 top-1/2 -translate-y-1/2 min-w-[44px] min-h-[44px] rounded-xl text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
                   >
                     <X className="w-4 h-4" aria-hidden="true" />
                   </button>
+                )}
+
+                {searchDropdownOpen && (osmSearchFeedback.state !== 'idle' || osmSearchResults.length > 0) && (
+                  <div
+                    data-testid="explore-location-search-results"
+                    role="listbox"
+                    aria-label="India location search results"
+                    className="absolute left-0 right-0 top-[calc(100%+6px)] z-30 max-h-72 overflow-y-auto rounded-2xl aevyra-glass-strong border border-[var(--glass-border-strong)] p-1.5 shadow-2xl space-y-1"
+                  >
+                    {osmSearchFeedback.state === 'loading' && (
+                      <div className="px-3 py-2.5 text-xs text-[var(--text-secondary)] flex items-center gap-2">
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent-text)]" aria-hidden="true" />
+                        <span>Searching locations across India…</span>
+                      </div>
+                    )}
+                    {osmSearchFeedback.message && osmSearchFeedback.state !== 'loading' && (
+                      <p className="px-3 py-2 text-xs text-[var(--text-secondary)]" role="status">
+                        {osmSearchFeedback.message}
+                      </p>
+                    )}
+                    {osmSearchResults.map((result) => {
+                      const geoLabel = [result.district, result.state, result.country || 'India']
+                        .filter(Boolean)
+                        .join(', ');
+                      return (
+                        <button
+                          key={result.id}
+                          type="button"
+                          role="option"
+                          aria-selected={selectedMapLocation?.id === result.id}
+                          onClick={() => handlePickLocationSearchResult(result)}
+                          className="w-full min-h-[56px] rounded-xl px-3 py-2 text-left hover:bg-[var(--glass-light)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] cursor-pointer transition-colors"
+                        >
+                          <span className="flex items-center justify-between gap-2">
+                            <span className="text-xs sm:text-sm font-semibold text-[var(--text-primary)] truncate">
+                              {result.name}
+                            </span>
+                            {result.category && (
+                              <span className="text-[10px] font-medium text-[var(--accent-text)] shrink-0">
+                                {result.category}
+                              </span>
+                            )}
+                          </span>
+                          <span className="block text-[11px] text-[var(--text-secondary)] truncate">
+                            {geoLabel || result.formattedAddress}
+                            {result.aliases && result.aliases.length > 0
+                              ? ` · also ${result.aliases[0]}`
+                              : ''}
+                          </span>
+                          <span className="block text-[10px] font-mono-tabular text-[var(--text-muted)]">
+                            {result.lat.toFixed(5)}, {result.lng.toFixed(5)}
+                            {result.attribution ? ` · ${result.attribution}` : ''}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 )}
               </div>
               <button
@@ -1295,26 +1751,31 @@ export function ExplorePage() {
                 <span>Map provider</span>
                 <select
                   aria-label="Map provider"
-                  value="google"
-                  onChange={() => selectMapEngine('google')}
+                  value={mapEngine}
+                  onChange={(event) => selectMapEngine(event.target.value as ExploreMapEngine)}
                   className="min-h-[34px] rounded-lg border border-[var(--glass-border-strong)] bg-[var(--surface-input)] px-2 text-[11px] font-semibold text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--border-focus)]"
                 >
-                  <option value="google">Google Maps · Local</option>
+                  <option value="maplibre">OpenFreeMap · MapLibre</option>
+                  {canUseGoogleMaps && <option value="google">Google Maps · Local</option>}
                 </select>
               </label>
             </div>
           </div>
 
           <GoogleMapsExploreView
-            destinations={filtered}
-            selectedDestination={selectedDestination}
+            destinations={mapEngine === 'maplibre' && nearbyAnchor.source === 'searched' ? [] : filtered}
+            selectedDestination={mapEngine === 'maplibre' && nearbyAnchor.source === 'searched' ? undefined : selectedDestination}
             onSelectDestination={handleSelectDestination}
             onSelectSearchedPlace={handleSelectSearchedPlace}
             nearbyAnchor={nearbyAnchor}
             nearbyRadiusKm={nearbyFilters.radiusKm}
             nearbyCategory={nearbyFilters.category}
             nearbyDiscoveryNonce={nearbyDiscoveryNonce}
-            nearbyAttractions={visibleNearbyAttractions}
+            nearbyAttractions={
+              mapEngine === 'maplibre'
+                ? filteredOsmNearbyAttractions.slice(0, visibleCount)
+                : visibleNearbyAttractions
+            }
             selectedNearbyAttraction={activeHydrationTarget}
             nearbyShowSignal={nearbyShowSignal}
             onNearbyDiscovered={handleNearbyDiscovered}
@@ -1337,8 +1798,73 @@ export function ExplorePage() {
             onSearchThisArea={handleSearchThisArea}
             onNearbyAttractionUpdated={handleNearbyAttractionUpdated}
             mapFocus={mapFocus}
+            selectedPin={selectedMapPin}
+            userGpsLocation={userGpsLocation}
+            onMapClick={handleMapClickSelection}
+            forceMapLibre={mapEngine === 'maplibre'}
             heightClass="h-[calc(100vh-240px)] min-h-[460px] max-h-[680px]"
           />
+
+          {/* Selected Location Details Card (directly clicked or searched — independent of Nearby Locations) */}
+          {selectedMapLocation && (
+            <GlassPanel
+              variant="medium"
+              goldBorder
+              data-testid="selected-location-card"
+              className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4"
+            >
+              <div className="min-w-0 flex-1 space-y-1">
+                <div className="flex items-center gap-2">
+                  <MapPin className="w-4 h-4 text-rose-500 shrink-0" aria-hidden="true" />
+                  <p className="font-display text-base sm:text-lg font-semibold text-[var(--text-primary)] truncate">
+                    {selectedMapLocation.loading
+                      ? 'Resolving location…'
+                      : selectedMapLocation.name || 'Unnamed Location'}
+                  </p>
+                </div>
+                <p className="text-xs text-[var(--text-secondary)] leading-relaxed break-words">
+                  {selectedMapLocation.loading
+                    ? 'Checking OpenStreetMap for available address details at these coordinates…'
+                    : selectedMapLocation.address || 'No mapped place name or street address is available for these coordinates.'}
+                </p>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--text-muted)]">
+                  <span className="font-mono-tabular text-[var(--accent-text)]">
+                    {selectedMapLocation.lat.toFixed(6)}, {selectedMapLocation.lng.toFixed(6)}
+                  </span>
+                  {selectedMapLocation.category && (
+                    <span>{selectedMapLocation.category}</span>
+                  )}
+                  {selectedMapLocation.attribution && (
+                    <span>{selectedMapLocation.attribution}</span>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleAddSelectedLocationToItinerary}
+                  className="min-h-[44px] px-4 rounded-xl aevyra-gold-btn text-xs font-semibold whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
+                >
+                  {isStopInItinerary(
+                    selectedMapLocation.id,
+                    selectedMapLocation.name ||
+                      `${selectedMapLocation.lat.toFixed(6)}, ${selectedMapLocation.lng.toFixed(6)}`,
+                  )
+                    ? 'Added to Itinerary'
+                    : 'Add to Itinerary'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedMapLocation(null)}
+                  aria-label="Clear selected location"
+                  className="min-w-[44px] min-h-[44px] rounded-xl aevyra-glass-light border border-[var(--glass-border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
+                >
+                  <X className="w-4 h-4" aria-hidden="true" />
+                </button>
+              </div>
+            </GlassPanel>
+          )}
         </section>
 
         {/* Nearby Attractions Explorer Panel (Directly Below Full-Width Map) */}
@@ -1536,138 +2062,6 @@ export function ExplorePage() {
                 discoveryLoading={osmNearbyStatus.state === 'loading'}
                 discoveryMessage={osmNearbyStatus.message}
               />
-
-              {/* Universal Backend Discovery Results (/api/places/discover) */}
-              {discoverState && query.trim().length >= 2 && (
-                <div
-                  aria-label={`Discovered places for ${discoverState.query}`}
-                  data-testid="explore-discovered-places"
-                  className="rounded-[var(--radius-glass)] aevyra-glass-surface border border-[var(--glass-gold-border)] p-4 sm:p-5 space-y-4"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="space-y-0.5 min-w-0">
-                      <p className="text-xs font-semibold text-[var(--accent-text)]">
-                        Backend Discovery · OpenStreetMap (Around {nearbyAnchor.name})
-                      </p>
-                      <h2 className="font-display text-lg sm:text-xl font-semibold text-[var(--text-primary)] truncate">
-                        {discoverState.loading
-                          ? `Searching India for “${discoverState.query}”…`
-                          : `Around ${nearbyAnchor.name} · ${discoverState.candidates.length} discovered place${
-                              discoverState.candidates.length === 1 ? '' : 's'
-                            }`}
-                      </h2>
-                    </div>
-                    {discoverState.attribution.length > 0 && (
-                      <span className="text-[11px] text-[var(--text-muted)]">
-                        {discoverState.attribution.join(' | ')}
-                      </span>
-                    )}
-                  </div>
-
-                  {discoverState.error && (
-                    <p role="status" className="text-xs text-amber-700 dark:text-amber-300">
-                      {discoverState.error}
-                    </p>
-                  )}
-
-                  {discoverState.warnings.length > 0 && (
-                    <div className="text-[11px] text-[var(--text-secondary)] space-y-0.5">
-                      {discoverState.warnings.map((w) => (
-                        <p key={w}>• {w}</p>
-                      ))}
-                    </div>
-                  )}
-
-                  {!discoverState.loading && discoverState.candidates.length > 0 && (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                      {discoverState.candidates.slice(0, 12).map((candidate) => {
-                        const verification = getCandidateVerificationSummary(candidate);
-                        const saved = isSaved(candidate.id);
-                        return (
-                          <article
-                            key={candidate.id}
-                            className="rounded-2xl aevyra-glass-inner border border-[var(--glass-border)] hover:border-[var(--glass-gold-border)] transition-all p-3.5 flex flex-col justify-between gap-3 text-xs"
-                          >
-                            <div className="space-y-2 min-w-0">
-                              <div className="flex items-start justify-between gap-2">
-                                <div className="min-w-0">
-                                  <p className="font-display text-base font-semibold text-[var(--text-primary)] line-clamp-2 leading-snug">
-                                    {candidate.name}
-                                  </p>
-                                  <p className="text-[11px] text-[var(--text-muted)] truncate mt-0.5">
-                                    {candidate.category || 'Attraction'} · {nearbyAnchor.name}
-                                  </p>
-                                </div>
-                                <button
-                                  type="button"
-                                  onClick={() => toggleSaved(candidate.id)}
-                                  aria-label={saved ? `Remove ${candidate.name} from saved` : `Save ${candidate.name}`}
-                                  aria-pressed={saved}
-                                  className={`min-w-[44px] min-h-[44px] rounded-full border flex items-center justify-center shrink-0 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)] ${
-                                    saved
-                                      ? 'aevyra-glass-gold border-[var(--primary-light)] text-[var(--accent-text)]'
-                                      : 'border-[var(--glass-border)] text-[var(--text-secondary)] hover:text-[var(--accent-text)]'
-                                  }`}
-                                >
-                                  <Bookmark className="w-4 h-4" aria-hidden="true" />
-                                </button>
-                              </div>
-                              <p className="text-[10px] font-mono-tabular text-[var(--text-muted)]">
-                                {candidate.source} · {candidate.provenance ?? 'unverified'}
-                              </p>
-                              <p className="text-[10px] font-mono-tabular text-amber-700 dark:text-amber-300">
-                                {verification.hoursLabel} · {verification.fareLabel} · isEstimate: true
-                              </p>
-                            </div>
-                            <div className="flex flex-col gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  openAddToItineraryModal({
-                                    placeId: candidate.id,
-                                    name: candidate.name,
-                                    location: candidate.attribution || `${nearbyAnchor.name}, India`,
-                                    lat: candidate.lat,
-                                    lng: candidate.lon,
-                                    category: candidate.category || 'Attraction',
-                                    notes: `${verification.hoursLabel}. ${verification.fareLabel}.`,
-                                    sourceSurface: 'nearby',
-                                  });
-                                }}
-                                className="w-full min-h-[44px] px-3 py-1.5 rounded-full aevyra-gold-btn text-[11px] font-semibold cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
-                              >
-                                + Add to Trip
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setNearbyAnchor({
-                                    id: candidate.id,
-                                    name: candidate.name,
-                                    subtitle: candidate.attribution,
-                                    lat: candidate.lat,
-                                    lng: candidate.lon,
-                                    source: 'searched',
-                                  });
-                                  setMapFocus({
-                                    lat: candidate.lat,
-                                    lon: candidate.lon,
-                                    label: candidate.name,
-                                    nonce: Date.now(),
-                                  });
-                                }}
-                                className="w-full min-h-[44px] px-3 py-1.5 rounded-full aevyra-glass-inner hover:border-[var(--glass-gold-border)] text-[11px] font-semibold text-[var(--accent-text)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
-                              >
-                                Center Nearby Around This
-                              </button>
-                            </div>
-                          </article>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              )}
 
               {osmNearbyStatus.state === 'idle' && !discoverState && (
                 <GlassPanel variant="medium" className="text-sm text-[var(--text-secondary)]">

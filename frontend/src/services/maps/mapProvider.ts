@@ -19,6 +19,15 @@ export interface MapMarker {
   kind?: 'destination' | 'nearby';
 }
 
+export interface SelectedMapPin {
+  id: string;
+  name: string | null;
+  address?: string | null;
+  lat: number;
+  lng: number;
+  source: 'map_click' | 'search';
+}
+
 export interface IMapProvider {
   id: MapProviderId;
   name: string;

@@ -3,7 +3,7 @@ import {AlertTriangle, LocateFixed, Loader2, Maximize2, Minus, Plus, RotateCcw, 
 import * as maplibregl from 'maplibre-gl';
 import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import type {MapMarker} from '../../services/maps/mapProvider';
+import type {MapMarker, SelectedMapPin} from '../../services/maps/mapProvider';
 import type {DestinationSearchResult} from '../../../../shared/geocodingContracts';
 import type {NearbyAnchor} from '../../types';
 import {useTheme} from '../../store/themeStore';
@@ -41,6 +41,9 @@ export interface MapLibreExploreViewProps {
   };
   focusMarkerId?: string | null;
   nearbyAnchor?: NearbyAnchor | null;
+  selectedPin?: SelectedMapPin | null;
+  userGpsLocation?: {lat: number; lng: number; accuracyMeters?: number} | null;
+  onMapClick?: (lat: number, lng: number) => void;
   nearbyCount?: number;
   nearbyRadiusKm?: number;
   nearbyLabel?: string;
@@ -147,6 +150,24 @@ function createActiveAnchorElement(): HTMLDivElement {
   return container;
 }
 
+function createSelectedPinElement(label: string): HTMLDivElement {
+  const container = document.createElement('div');
+  container.className = 'relative flex h-10 w-10 items-center justify-center rounded-full pointer-events-none';
+  container.setAttribute('aria-label', label);
+  container.setAttribute('data-testid', 'maplibre-selected-pin-marker');
+  container.setAttribute('role', 'img');
+
+  const ring = document.createElement('span');
+  ring.className = 'absolute inset-0 rounded-full border-2 border-amber-300/90 bg-amber-400/20';
+
+  const pin = document.createElement('span');
+  pin.className = 'relative h-4 w-4 rounded-full bg-rose-500 border-2 border-white shadow-[0_4px_14px_rgba(0,0,0,0.45)]';
+
+  container.appendChild(ring);
+  container.appendChild(pin);
+  return container;
+}
+
 export function MapLibreExploreView({
   markers,
   selectedId,
@@ -160,6 +181,9 @@ export function MapLibreExploreView({
   searchFeedback,
   focusMarkerId,
   nearbyAnchor,
+  selectedPin = null,
+  userGpsLocation,
+  onMapClick,
   nearbyCount,
   nearbyRadiusKm = 25,
   nearbyLabel,
@@ -175,9 +199,13 @@ export function MapLibreExploreView({
   const markerRefs = useRef<Map<string, maplibregl.Marker>>(new Map());
   const gpsMarkerRef = useRef<maplibregl.Marker | null>(null);
   const activeAnchorMarkerRef = useRef<maplibregl.Marker | null>(null);
+  const selectedPinMarkerRef = useRef<maplibregl.Marker | null>(null);
+  const lastSelectedPinCameraKeyRef = useRef<string | null>(null);
   const lastAnchorCameraKeyRef = useRef<string | null>(null);
+  const lastGpsCameraKeyRef = useRef<string | null>(null);
   const onSelectMarkerRef = useRef(onSelectMarker);
   const onFallbackRef = useRef(onFallbackToVector);
+  const onMapClickRef = useRef(onMapClick);
   const hasLoadedRef = useRef(false);
   const lastSearchCameraKeyRef = useRef<string | null>(null);
   const lastFocusCameraKeyRef = useRef<string | null>(null);
@@ -190,7 +218,7 @@ export function MapLibreExploreView({
   const [mapMessage, setMapMessage] = useState<string | null>(null);
   const [searchState, setSearchState] = useState<'idle' | 'loading' | 'no-results' | 'error'>('idle');
   const [locationMessage, setLocationMessage] = useState<string | null>(null);
-  const [localGpsCoords, setLocalGpsCoords] = useState<{lat: number; lng: number} | null>(null);
+  const [localGpsCoords, setLocalGpsCoords] = useState<{lat: number; lng: number; accuracyMeters?: number} | null>(null);
 
   const paletteDef = THEME_PALETTES[prefs.palette] ?? THEME_PALETTES.imperial;
   const paletteVars = resolvedDark ? paletteDef.dark : paletteDef.light;
@@ -198,9 +226,10 @@ export function MapLibreExploreView({
   const currentLocationHalo = resolvedDark ? paletteVars['--primary-light'] : paletteVars['--primary'];
   const currentLocationBorder = paletteVars['--text-on-gold'];
   const activeGpsCoords =
-    nearbyAnchor?.source === 'gps'
+    userGpsLocation ??
+    (nearbyAnchor?.source === 'gps'
       ? {lat: nearbyAnchor.lat, lng: nearbyAnchor.lng}
-      : localGpsCoords;
+      : localGpsCoords);
 
   useEffect(() => {
     onSelectMarkerRef.current = onSelectMarker;
@@ -209,6 +238,10 @@ export function MapLibreExploreView({
   useEffect(() => {
     onFallbackRef.current = onFallbackToVector;
   }, [onFallbackToVector]);
+
+  useEffect(() => {
+    onMapClickRef.current = onMapClick;
+  }, [onMapClick]);
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
@@ -220,6 +253,22 @@ export function MapLibreExploreView({
 
     let map: maplibregl.Map;
     let initializationTimeout: number | undefined;
+    let resizeObserver: ResizeObserver | undefined;
+    let resizeRaf: number | undefined;
+    const markReady = () => {
+      if (hasLoadedRef.current || mapRef.current !== map) return;
+      hasLoadedRef.current = true;
+      if (initializationTimeout !== undefined) {
+        window.clearTimeout(initializationTimeout);
+        initializationTimeout = undefined;
+      }
+      setMapState('ready');
+      setMapMessage(null);
+      resizeRaf = window.requestAnimationFrame(() => {
+        if (mapRef.current === map) map.resize();
+      });
+    };
+
     try {
       map = new maplibregl.Map({
         container: containerRef.current,
@@ -243,28 +292,52 @@ export function MapLibreExploreView({
         'bottom-right',
       );
 
-      map.on('load', () => {
-        hasLoadedRef.current = true;
-        setMapState('ready');
-        setMapMessage(null);
+      map.on('style.load', markReady);
+      map.on('load', markReady);
+
+      map.on('click', (event) => {
+        if (!onMapClickRef.current) return;
+        const originalTarget = event.originalEvent?.target as HTMLElement | null;
+        if (originalTarget?.closest('.aevyra-maplibre-marker, .maplibregl-ctrl')) return;
+        const {lat, lng} = event.lngLat;
+        if (lat < 6.0 || lat > 37.5 || lng < 67.8 || lng > 97.8) return;
+        onMapClickRef.current(lat, lng);
       });
 
-    initializationTimeout = window.setTimeout(() => {
-      if (!hasLoadedRef.current && mapRef.current === map) {
-        setMapState('error');
-        setMapMessage('The interactive map did not finish loading.');
+      if (typeof ResizeObserver !== 'undefined' && containerRef.current) {
+        resizeObserver = new ResizeObserver(() => {
+          if (mapRef.current === map) map.resize();
+        });
+        resizeObserver.observe(containerRef.current);
       }
-    }, 12000);
+
+      initializationTimeout = window.setTimeout(() => {
+        if (!hasLoadedRef.current && mapRef.current === map) {
+          setMapState('error');
+          setMapMessage('The interactive map did not finish loading.');
+        }
+      }, 18000);
+
       map.on('error', (event: maplibregl.ErrorEvent) => {
+        const detail = event.error instanceof Error ? event.error.message : '';
+        if (detail) {
+          console.warn('[maplibre] map error:', detail);
+        }
         if (!hasLoadedRef.current) {
-      setMapMessage('Map resources are still loading…');
+          setMapMessage(
+            detail
+              ? `Map resources are loading… (${detail.slice(0, 120)})`
+              : 'Map resources are still loading…',
+          );
           return;
         }
         setMapMessage('Some map tiles could not be loaded. The map will continue with available tiles.');
       });
-    } catch {
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : '';
+      console.warn('[maplibre] initialization failed:', detail);
       setMapState('error');
-      setMapMessage('The interactive map could not be initialized.');
+      setMapMessage(detail ? `The interactive map could not be initialized: ${detail}` : 'The interactive map could not be initialized.');
       mapRef.current = null;
     }
 
@@ -275,6 +348,10 @@ export function MapLibreExploreView({
       gpsMarkerRef.current = null;
       activeAnchorMarkerRef.current?.remove();
       activeAnchorMarkerRef.current = null;
+      selectedPinMarkerRef.current?.remove();
+      selectedPinMarkerRef.current = null;
+      resizeObserver?.disconnect();
+      if (resizeRaf !== undefined) window.cancelAnimationFrame(resizeRaf);
       if (initializationTimeout !== undefined) window.clearTimeout(initializationTimeout);
       map?.remove();
       mapRef.current = null;
@@ -362,10 +439,81 @@ export function MapLibreExploreView({
       .addTo(map);
   }, [activeGpsCoords, currentLocationBorder, currentLocationDot, currentLocationHalo, mapState]);
 
+  // Render optional GPS accuracy circle as a GeoJSON polygon layer
   useEffect(() => {
     const map = mapRef.current;
     if (!map || mapState !== 'ready') return;
-    if (!nearbyAnchor || nearbyAnchor.source !== 'searched') {
+    const sourceId = 'aevyra-gps-accuracy-source';
+    const fillLayerId = 'aevyra-gps-accuracy-fill';
+    const lineLayerId = 'aevyra-gps-accuracy-line';
+
+    const removeAccuracy = () => {
+      if (map.getLayer(lineLayerId)) map.removeLayer(lineLayerId);
+      if (map.getLayer(fillLayerId)) map.removeLayer(fillLayerId);
+      if (map.getSource(sourceId)) map.removeSource(sourceId);
+    };
+
+    const accuracyMeters = activeGpsCoords?.accuracyMeters;
+    if (!activeGpsCoords || typeof accuracyMeters !== 'number' || !Number.isFinite(accuracyMeters) || accuracyMeters <= 0) {
+      removeAccuracy();
+      return;
+    }
+
+    const radiusKm = Math.min(25, Math.max(0.02, accuracyMeters / 1000));
+    const points = 48;
+    const latRad = (activeGpsCoords.lat * Math.PI) / 180;
+    const ring: Array<[number, number]> = [];
+    for (let i = 0; i <= points; i += 1) {
+      const angle = (i / points) * Math.PI * 2;
+      const dx = (radiusKm * Math.cos(angle)) / (111.32 * Math.max(0.1, Math.cos(latRad)));
+      const dy = (radiusKm * Math.sin(angle)) / 111.32;
+      ring.push([activeGpsCoords.lng + dx, activeGpsCoords.lat + dy]);
+    }
+    const geojson = {
+      type: 'Feature' as const,
+      properties: {},
+      geometry: {type: 'Polygon' as const, coordinates: [ring]},
+    };
+
+    const existing = map.getSource(sourceId) as maplibregl.GeoJSONSource | undefined;
+    if (existing && typeof existing.setData === 'function') {
+      existing.setData(geojson);
+    } else {
+      map.addSource(sourceId, {type: 'geojson', data: geojson});
+      map.addLayer({
+        id: fillLayerId,
+        type: 'fill',
+        source: sourceId,
+        paint: {'fill-color': currentLocationHalo, 'fill-opacity': 0.14},
+      });
+      map.addLayer({
+        id: lineLayerId,
+        type: 'line',
+        source: sourceId,
+        paint: {'line-color': currentLocationDot, 'line-opacity': 0.6, 'line-width': 1.5},
+      });
+    }
+  }, [activeGpsCoords, currentLocationDot, currentLocationHalo, mapState]);
+
+  // Move MapLibre camera to the user's GPS position when GPS anchor becomes active
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || mapState !== 'ready') return;
+    if (!nearbyAnchor || nearbyAnchor.source !== 'gps') return;
+    const key = `${nearbyAnchor.lat.toFixed(4)}:${nearbyAnchor.lng.toFixed(4)}`;
+    if (lastGpsCameraKeyRef.current === key) return;
+    lastGpsCameraKeyRef.current = key;
+    map.flyTo({
+      center: [nearbyAnchor.lng, nearbyAnchor.lat],
+      zoom: Math.max(map.getZoom(), 12),
+      duration: isReduced ? 0 : 700,
+    });
+  }, [isReduced, mapState, nearbyAnchor]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || mapState !== 'ready') return;
+    if (!nearbyAnchor || (nearbyAnchor.source !== 'searched' && nearbyAnchor.source !== 'map_area')) {
       activeAnchorMarkerRef.current?.remove();
       activeAnchorMarkerRef.current = null;
       return;
@@ -392,6 +540,99 @@ export function MapLibreExploreView({
       });
     }
   }, [isReduced, mapState, nearbyAnchor]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || mapState !== 'ready') return;
+    if (!selectedPin || !Number.isFinite(selectedPin.lat) || !Number.isFinite(selectedPin.lng)) {
+      selectedPinMarkerRef.current?.remove();
+      selectedPinMarkerRef.current = null;
+      lastSelectedPinCameraKeyRef.current = null;
+      return;
+    }
+
+    const label = selectedPin.name
+      ? `Selected location: ${selectedPin.name}`
+      : `Selected coordinates: ${selectedPin.lat.toFixed(5)}, ${selectedPin.lng.toFixed(5)}`;
+
+    if (selectedPinMarkerRef.current) {
+      selectedPinMarkerRef.current.setLngLat([selectedPin.lng, selectedPin.lat]);
+      selectedPinMarkerRef.current.getElement().setAttribute('aria-label', label);
+    } else {
+      selectedPinMarkerRef.current = new maplibregl.Marker({
+        element: createSelectedPinElement(label),
+        anchor: 'center',
+      })
+        .setLngLat([selectedPin.lng, selectedPin.lat])
+        .addTo(map);
+    }
+
+    if (selectedPin.source === 'search') {
+      const cameraKey = `${selectedPin.id}:${selectedPin.lat.toFixed(5)}:${selectedPin.lng.toFixed(5)}`;
+      if (lastSelectedPinCameraKeyRef.current !== cameraKey) {
+        lastSelectedPinCameraKeyRef.current = cameraKey;
+        map.flyTo({
+          center: [selectedPin.lng, selectedPin.lat],
+          zoom: Math.max(map.getZoom(), 13),
+          duration: isReduced ? 0 : 600,
+        });
+      }
+    }
+  }, [isReduced, mapState, selectedPin]);
+
+  // Visible discovery radius circle around active searched / clicked / GPS anchor
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || mapState !== 'ready') return;
+    const sourceId = 'aevyra-discovery-radius-source';
+    const fillLayerId = 'aevyra-discovery-radius-fill';
+    const lineLayerId = 'aevyra-discovery-radius-line';
+
+    const removeRadius = () => {
+      if (map.getLayer(lineLayerId)) map.removeLayer(lineLayerId);
+      if (map.getLayer(fillLayerId)) map.removeLayer(fillLayerId);
+      if (map.getSource(sourceId)) map.removeSource(sourceId);
+    };
+
+    if (!nearbyAnchor || !Number.isFinite(nearbyAnchor.lat) || !Number.isFinite(nearbyAnchor.lng) || !Number.isFinite(nearbyRadiusKm) || nearbyRadiusKm <= 0) {
+      removeRadius();
+      return;
+    }
+
+    const points = 64;
+    const latRad = (nearbyAnchor.lat * Math.PI) / 180;
+    const ring: Array<[number, number]> = [];
+    for (let i = 0; i <= points; i += 1) {
+      const angle = (i / points) * Math.PI * 2;
+      const dx = (nearbyRadiusKm * Math.cos(angle)) / (111.32 * Math.max(0.1, Math.cos(latRad)));
+      const dy = (nearbyRadiusKm * Math.sin(angle)) / 111.32;
+      ring.push([nearbyAnchor.lng + dx, nearbyAnchor.lat + dy]);
+    }
+    const geojson = {
+      type: 'Feature' as const,
+      properties: {},
+      geometry: {type: 'Polygon' as const, coordinates: [ring]},
+    };
+
+    const existing = map.getSource(sourceId) as maplibregl.GeoJSONSource | undefined;
+    if (existing && typeof existing.setData === 'function') {
+      existing.setData(geojson);
+    } else {
+      map.addSource(sourceId, {type: 'geojson', data: geojson});
+      map.addLayer({
+        id: fillLayerId,
+        type: 'fill',
+        source: sourceId,
+        paint: {'fill-color': '#f59e0b', 'fill-opacity': 0.08},
+      });
+      map.addLayer({
+        id: lineLayerId,
+        type: 'line',
+        source: sourceId,
+        paint: {'line-color': '#f59e0b', 'line-opacity': 0.65, 'line-width': 2, 'line-dasharray': [2, 2]},
+      });
+    }
+  }, [mapState, nearbyAnchor, nearbyRadiusKm]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -449,6 +690,10 @@ export function MapLibreExploreView({
         setLocalGpsCoords({
           lat: position.coords.latitude,
           lng: position.coords.longitude,
+          accuracyMeters:
+            typeof position.coords.accuracy === 'number' && Number.isFinite(position.coords.accuracy) && position.coords.accuracy > 0
+              ? Math.round(position.coords.accuracy)
+              : undefined,
         });
         map.flyTo({
           center: [position.coords.longitude, position.coords.latitude],
@@ -553,6 +798,9 @@ export function MapLibreExploreView({
         </p>
         <p className="text-[11px] font-mono-tabular text-white/75 mt-0.5">
           {effectiveNearbyCount} {effectiveNearbyCount === 1 ? 'attraction' : 'attractions'} within {nearbyRadiusKm} km
+        </p>
+        <p className="text-[10px] text-amber-200/85 mt-0.5">
+          Select anywhere in India to discover nearby attractions.
         </p>
       </div>
 

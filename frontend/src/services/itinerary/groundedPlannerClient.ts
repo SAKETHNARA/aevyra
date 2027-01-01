@@ -18,6 +18,7 @@ import {
 } from '../../../../shared/itineraryScheduling';
 import type {TripItinerary} from '../../types';
 import {apiUrl} from '../api/apiBaseUrl';
+import {getAuthHeaders} from '../api/authHeaders';
 
 export type PlannerVerificationStatus = 'verified' | 'estimated' | 'unverified';
 
@@ -407,9 +408,25 @@ function discoveryCacheKey(query: string, limit?: number, radiusKm?: number, cat
   ].join('|');
 }
 
+export class DiscoveryEndpointNotFoundError extends Error {
+  readonly status = 404;
+
+  constructor(message = 'Live place discovery is unavailable on this server right now. Showing curated destinations instead.') {
+    super(message);
+    this.name = 'DiscoveryEndpointNotFoundError';
+  }
+}
+
+export function isDiscoveryNotFoundError(error: unknown): boolean {
+  return error instanceof DiscoveryEndpointNotFoundError;
+}
+
+let discoverEndpointMissing = false;
+
 export function clearTripDiscoveryCache(): void {
   discoveryCache.clear();
   discoveryInFlight.clear();
+  discoverEndpointMissing = false;
 }
 
 export function isAbortError(error: unknown): boolean {
@@ -431,6 +448,9 @@ export async function discoverTripCandidates(
     throw new Error('Destination query is required before calling place discovery.');
   }
   const useSessionCache = !options.fetchImpl;
+  if (useSessionCache && discoverEndpointMissing) {
+    throw new DiscoveryEndpointNotFoundError();
+  }
   const cacheKey = discoveryCacheKey(query, options.limit, options.radiusKm, options.category);
   if (useSessionCache) {
     const cached = discoveryCache.get(cacheKey);
@@ -460,14 +480,20 @@ export async function discoverTripCandidates(
     const requestSignal = useSessionCache
       ? AbortSignal.timeout(12_000)
       : (options.signal ?? AbortSignal.timeout(12_000));
+    const headers = await getAuthHeaders({Accept: 'application/json'});
     const response = await fetchFn(apiUrl(`/api/places/discover?${params.toString()}`), {
       method: 'GET',
+      headers,
       signal: requestSignal,
     });
     const payload = (await response.json().catch(() => null)) as
       | (GroundedDiscoveryResponse & {error?: string})
       | null;
     if (!response.ok || !payload) {
+      if (response.status === 404) {
+        if (useSessionCache) discoverEndpointMissing = true;
+        throw new DiscoveryEndpointNotFoundError();
+      }
       throw new Error(payload?.error || 'Place discovery is temporarily unavailable.');
     }
 

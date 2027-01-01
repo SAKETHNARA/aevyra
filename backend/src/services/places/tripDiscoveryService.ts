@@ -184,7 +184,31 @@ function mergeCandidates(left: TripDiscoveryCandidate, right: TripDiscoveryCandi
   };
 }
 
-/** Deduplicates by provider reference first, then by a normalized India coordinate. */
+function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+  return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function normalizeNameForDedupe(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/,.*$/, '')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Deduplicates cross-provider candidates by:
+ * 1) Stable provider reference (`source:sourceId`)
+ * 2) Normalized coordinate (`toFixed(4)`)
+ * 3) Normalized name + geographic proximity (<= 0.5 km; never name alone)
+ */
 export function deduplicateTripDiscoveryCandidates(candidates: TripDiscoveryCandidate[]): TripDiscoveryCandidate[] {
   const byKey = new Map<string, TripDiscoveryCandidate>();
   const coordinateToKey = new Map<string, string>();
@@ -192,7 +216,26 @@ export function deduplicateTripDiscoveryCandidates(candidates: TripDiscoveryCand
   for (const candidate of candidates) {
     const providerKey = sourceKey(candidate.source, candidate.sourceId);
     const coordinate = coordinateKey(candidate.lat, candidate.lon);
-    const existingKey = byKey.has(providerKey) ? providerKey : coordinateToKey.get(coordinate);
+    let existingKey = byKey.has(providerKey) ? providerKey : coordinateToKey.get(coordinate);
+
+    if (!existingKey) {
+      const normName = normalizeNameForDedupe(candidate.name);
+      if (normName) {
+        for (const [k, existing] of byKey.entries()) {
+          const existingNorm = normalizeNameForDedupe(existing.name);
+          if (!existingNorm) continue;
+          const distKm = haversineKm(existing.lat, existing.lon, candidate.lat, candidate.lon);
+          if (
+            distKm <= 0.5 &&
+            (normName === existingNorm || normName.includes(existingNorm) || existingNorm.includes(normName))
+          ) {
+            existingKey = k;
+            break;
+          }
+        }
+      }
+    }
+
     if (existingKey) {
       const merged = mergeCandidates(byKey.get(existingKey)!, candidate);
       byKey.set(existingKey, merged);
@@ -301,7 +344,8 @@ export function createTripDiscoveryService(options: TripDiscoveryServiceOptions 
         };
       }
 
-      const candidates: TripDiscoveryCandidate[] = nominatimResponse.results.map(mapNominatim);
+      const nominatimCandidates = nominatimResponse.results.map(mapNominatim);
+      const candidates: TripDiscoveryCandidate[] = [...nominatimCandidates];
       const anchors = nominatimResponse.results.slice(0, MAX_ANCHORS);
       if (anchors.length === 0) {
         const emptyResult: TripDiscoveryResponse = {
@@ -337,6 +381,13 @@ export function createTripDiscoveryService(options: TripDiscoveryServiceOptions 
         warnings.push(warningFor('Overpass', lastOverpassError));
       }
 
+      const ADMIN_CAT_RE = /^(administrative|boundary|state_district|district|county|suburb|neighbourhood|neighborhood|locality|municipality)$/i;
+      const SETTLEMENT_CAT_RE = /^(city|town|village|hamlet)$/i;
+      const deduped = deduplicateTripDiscoveryCandidates(candidates);
+      const withoutAdmin = deduped.filter((c) => !ADMIN_CAT_RE.test(c.category.trim()));
+      const nonSettlement = withoutAdmin.filter((c) => !SETTLEMENT_CAT_RE.test(c.category.trim()));
+      const finalCandidates = (nonSettlement.length > 0 ? nonSettlement : withoutAdmin).slice(0, limit);
+
       const overpassStatus: TripDiscoveryUpstreamStatus = successfulOverpassCalls === anchors.length
         ? candidates.length > nominatimResponse.results.length ? 'ok' : 'empty'
         : successfulOverpassCalls > 0
@@ -345,7 +396,7 @@ export function createTripDiscoveryService(options: TripDiscoveryServiceOptions 
       const result: TripDiscoveryResponse = {
         schemaVersion: DISCOVERY_SCHEMA_VERSION,
         query,
-        candidates: deduplicateTripDiscoveryCandidates(candidates).slice(0, limit),
+        candidates: finalCandidates,
         attribution: [...attribution],
         warnings,
         upstream: {nominatim: nominatimStatus, overpass: overpassStatus},
