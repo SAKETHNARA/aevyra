@@ -101,6 +101,8 @@ export function MyTripsPage() {
   const [renameValue, setRenameValue] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<TripItinerary | null>(null);
   const [deleteDriveFiles, setDeleteDriveFiles] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [canRemoveOrphanLocal, setCanRemoveOrphanLocal] = useState(false);
   const [busyTripId, setBusyTripId] = useState<string | null>(null);
   const [notice, setNotice] = useState<{tone: 'success' | 'error'; text: string} | null>(null);
 
@@ -182,6 +184,8 @@ export function MyTripsPage() {
       return;
     }
     setBusyTripId(trip.id);
+    setDeleteError(null);
+    setCanRemoveOrphanLocal(false);
     try {
       const isCloudTrip = Boolean(trip.cloudOwnerId);
       const isOwner = !isCloudTrip || trip.cloudOwnerId === user?.id;
@@ -190,12 +194,16 @@ export function MyTripsPage() {
       if (isCloudTrip && !isOwner) {
         const result = await leaveCloudTripByLocalId(trip.id);
         if (!result.ok) {
-          showNotice('error', result.error || 'Unable to leave this shared trip.');
+          const msg = result.error || 'Unable to leave this shared trip.';
+          setDeleteError(msg);
+          showNotice('error', msg);
           return;
         }
       } else if (isCloudTrip) {
         if (!user || !session) {
-          showNotice('error', 'Sign in again before deleting a cloud trip.');
+          const msg = 'Sign in again before deleting a cloud trip.';
+          setDeleteError(msg);
+          showNotice('error', msg);
           return;
         }
         if (deleteDriveFiles) {
@@ -210,19 +218,31 @@ export function MyTripsPage() {
           if (isMissingCloudRpcResult(result)) {
             missingCloudRpc = true;
           } else {
-            showNotice('error', result.error || 'Cloud trip deletion was not confirmed.');
+            const msg = result.error || 'Cloud trip deletion was not confirmed.';
+            const isMissingRemoteOwnerRow = msg.toLowerCase().includes('trip owner authorization required');
+            setDeleteError(
+              isMissingRemoteOwnerRow
+                ? 'This trip was not found in your cloud account (or failed to save to cloud). You can safely remove it from this browser below.'
+                : msg,
+            );
+            setCanRemoveOrphanLocal(isMissingRemoteOwnerRow);
+            showNotice('error', msg);
             return;
           }
         }
       }
 
       if (!deleteLocalTrip(trip.id)) {
-        showNotice('error', 'The trip was not present in the local workspace.');
+        const msg = 'The trip was not present in the local workspace.';
+        setDeleteError(msg);
+        showNotice('error', msg);
         return;
       }
       removeTripData(trip.id);
       setDeleteTarget(null);
       setDeleteDriveFiles(false);
+      setDeleteError(null);
+      setCanRemoveOrphanLocal(false);
       setOpenMenuTripId(null);
       showNotice(
         'success',
@@ -233,13 +253,28 @@ export function MyTripsPage() {
             : 'Trip deleted. Existing Google Drive files were preserved unless you explicitly selected deletion.',
       );
     } catch (error) {
-      showNotice(
-        'error',
-        error instanceof Error ? error.message : 'Trip deletion failed before completion.',
-      );
+      const msg = error instanceof Error ? error.message : 'Trip deletion failed before completion.';
+      setDeleteError(msg);
+      showNotice('error', msg);
     } finally {
       setBusyTripId(null);
     }
+  };
+
+  const handleRemoveOrphanLocal = () => {
+    const trip = deleteTarget;
+    if (!trip) return;
+    if (!deleteLocalTrip(trip.id)) {
+      setDeleteError('The trip was not present in the local workspace.');
+      return;
+    }
+    removeTripData(trip.id);
+    setDeleteTarget(null);
+    setDeleteDriveFiles(false);
+    setDeleteError(null);
+    setCanRemoveOrphanLocal(false);
+    setOpenMenuTripId(null);
+    showNotice('success', 'Removed the unsynced trip from this browser.');
   };
 
   return (
@@ -462,7 +497,7 @@ export function MyTripsPage() {
 
         {deleteTarget && (
           <div className="fixed inset-0 z-[120] flex items-center justify-center p-4" role="alertdialog" aria-modal="true" aria-label={`Delete ${deleteTarget.title}`}>
-            <button type="button" className="fixed inset-0 bg-slate-950/70 backdrop-blur-md cursor-default" aria-label="Close delete dialog" onClick={() => setDeleteTarget(null)} />
+            <button type="button" className="fixed inset-0 bg-slate-950/70 backdrop-blur-md cursor-default" aria-label="Close delete dialog" onClick={() => { setDeleteTarget(null); setDeleteError(null); setCanRemoveOrphanLocal(false); }} />
             <div className="relative z-10 w-full max-w-md rounded-3xl aevyra-glass-strong border border-red-400/40 p-5 space-y-4 shadow-2xl">
               <div><h2 className="font-display text-xl font-semibold text-[var(--text-primary)]">{deleteTarget.cloudOwnerId && deleteTarget.cloudOwnerId !== user?.id ? 'Leave shared trip?' : 'Delete trip permanently?'}</h2><p className="text-sm text-[var(--text-secondary)] mt-1">{deleteTarget.cloudOwnerId && deleteTarget.cloudOwnerId !== user?.id ? 'You will leave this shared trip. The owner and other members are not affected.' : `“${deleteTarget.title}” and its saved itinerary data will be removed. This cannot be undone.`}</p></div>
               {user && deleteTarget.cloudOwnerId === user.id && (
@@ -471,7 +506,18 @@ export function MyTripsPage() {
                   <span><strong className="text-[var(--text-primary)]">Also delete my Google Drive files</strong><br />Unchecked by default. Disconnecting or deleting a trip otherwise preserves existing Drive files.</span>
                 </label>
               )}
-              <div className="flex justify-end gap-2"><button type="button" onClick={() => setDeleteTarget(null)} className="min-h-[44px] px-4 rounded-full aevyra-glass-inner text-sm font-semibold">Cancel</button><button type="button" onClick={() => void handleConfirmDelete()} disabled={busyTripId === deleteTarget.id} className="min-h-[44px] px-4 rounded-full bg-red-600 hover:bg-red-500 text-white text-sm font-semibold disabled:opacity-60">{busyTripId === deleteTarget.id ? 'Working…' : deleteTarget.cloudOwnerId && deleteTarget.cloudOwnerId !== user?.id ? 'Leave trip' : 'Delete permanently'}</button></div>
+              {deleteError && (
+                <div role="alert" className="rounded-2xl border border-red-400/40 bg-red-500/15 px-3.5 py-2.5 text-xs text-red-100">
+                  {deleteError}
+                </div>
+              )}
+              <div className="flex flex-wrap justify-end gap-2">
+                <button type="button" onClick={() => { setDeleteTarget(null); setDeleteError(null); setCanRemoveOrphanLocal(false); }} className="min-h-[44px] px-4 rounded-full aevyra-glass-inner text-sm font-semibold">Cancel</button>
+                {canRemoveOrphanLocal && (
+                  <button type="button" onClick={handleRemoveOrphanLocal} className="min-h-[44px] px-4 rounded-full bg-amber-600 hover:bg-amber-500 text-white text-sm font-semibold">Remove from this browser</button>
+                )}
+                <button type="button" onClick={() => void handleConfirmDelete()} disabled={busyTripId === deleteTarget.id} className="min-h-[44px] px-4 rounded-full bg-red-600 hover:bg-red-500 text-white text-sm font-semibold disabled:opacity-60">{busyTripId === deleteTarget.id ? 'Working…' : deleteTarget.cloudOwnerId && deleteTarget.cloudOwnerId !== user?.id ? 'Leave trip' : 'Delete permanently'}</button>
+              </div>
             </div>
           </div>
         )}
