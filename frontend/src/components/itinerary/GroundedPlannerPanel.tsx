@@ -1,4 +1,4 @@
-import {useMemo, useState} from 'react';
+import {useEffect, useMemo, useRef, useState} from 'react';
 import {
   AlertCircle,
   ArrowDown,
@@ -98,6 +98,7 @@ export interface GroundedPlannerPanelProps {
   initialTransport?: string;
   initialBudgetPerPersonInr?: number | null;
   hasExistingStops?: boolean;
+  focusWizardNonce?: number;
   dayStartTime?: string;
   dayEndTime?: string;
   onRoutePreviewChange?: (preview: {
@@ -119,12 +120,32 @@ export function GroundedPlannerPanel({
   initialTransport = '',
   initialBudgetPerPersonInr = null,
   hasExistingStops = false,
+  focusWizardNonce = 0,
   dayStartTime = '08:00',
   dayEndTime = '20:30',
   onRoutePreviewChange,
 }: GroundedPlannerPanelProps) {
   const [wizardOpen, setWizardOpen] = useState(!hasExistingStops);
   const [activeStep, setActiveStep] = useState<WizardStep>(1);
+  const wizardSectionRef = useRef<HTMLElement | null>(null);
+  const originInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!focusWizardNonce) return;
+    setWizardOpen(true);
+    setActiveStep(1);
+    setExtraDestinations([]);
+    setDraft((prev) => ({
+      ...prev,
+      origin: '',
+      destinationOrRegion: '',
+    }));
+    const timer = window.setTimeout(() => {
+      wizardSectionRef.current?.scrollIntoView({behavior: 'smooth', block: 'start'});
+      originInputRef.current?.focus({preventScroll: true});
+    }, 60);
+    return () => window.clearTimeout(timer);
+  }, [focusWizardNonce]);
 
   const [draft, setDraft] = useState<GroundedAiPlanDraft>({
     origin: initialOrigin,
@@ -596,9 +617,10 @@ export function GroundedPlannerPanel({
 
   return (
     <section
+      ref={wizardSectionRef}
       aria-label="4-Step Guided Trip Wizard"
       data-testid="stage6-grounded-planner"
-      className="space-y-5"
+      className="space-y-5 scroll-mt-24"
     >
       <GlassPanel variant="medium" goldBorder className="space-y-5">
         {/* Top Bar with Edit Trip Setup toggle when collapsed */}
@@ -678,33 +700,72 @@ export function GroundedPlannerPanel({
             {activeStep === 1 && (
               <div data-testid="wizard-step-1" className="space-y-4">
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 text-xs">
-                  <div className="space-y-1.5 md:col-span-2">
-                    <label htmlFor="wizard-origin" className="font-semibold text-[var(--text-secondary)] block">
-                      Current Location / Starting Point *
-                    </label>
-                    <div className="flex flex-col sm:flex-row gap-2">
-                      <input
-                        id="wizard-origin"
-                        type="text"
-                        value={draft.origin}
-                        onChange={(e) => setDraft((p) => ({...p, origin: e.target.value}))}
-                        placeholder="e.g., Hyderabad, Bengaluru, Delhi"
-                        aria-label="Trip origin"
-                        className={`${GLASS_INPUT_CLASS} min-h-[44px] flex-1`}
-                      />
-                      <button
-                        type="button"
-                        onClick={handleUseMyGps}
-                        disabled={gpsLoading}
-                        className="min-h-[44px] px-4 py-2 rounded-xl aevyra-glass-inner border border-[var(--glass-gold-border)] hover:border-[var(--primary)] text-xs font-semibold text-[var(--text-primary)] inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
-                      >
-                        {gpsLoading ? (
-                          <Loader2 className="w-4 h-4 animate-spin text-[var(--accent-text)]" aria-hidden="true" />
-                        ) : (
-                          <LocateFixed className="w-4 h-4 text-[var(--accent-text)]" aria-hidden="true" />
-                        )}
-                        <span>Use My GPS</span>
-                      </button>
+                  <div className="space-y-3 md:col-span-2">
+                    <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] gap-2.5 items-end">
+                      <div className="space-y-1.5">
+                        <label htmlFor="wizard-origin" className="font-semibold text-[var(--text-secondary)] block">
+                          Current Location / Starting Point *
+                        </label>
+                        <div className="flex flex-col sm:flex-row gap-2">
+                          <input
+                            ref={originInputRef}
+                            id="wizard-origin"
+                            type="text"
+                            value={draft.origin}
+                            onChange={(e) => setDraft((p) => ({...p, origin: e.target.value}))}
+                            placeholder="e.g., Hyderabad, Bengaluru, Delhi"
+                            aria-label="Trip origin"
+                            className={`${GLASS_INPUT_CLASS} min-h-[44px] flex-1`}
+                          />
+                          <button
+                            type="button"
+                            onClick={handleUseMyGps}
+                            disabled={gpsLoading}
+                            className="min-h-[44px] px-4 py-2 rounded-xl aevyra-glass-inner border border-[var(--glass-gold-border)] hover:border-[var(--primary)] text-xs font-semibold text-[var(--text-primary)] inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
+                          >
+                            {gpsLoading ? (
+                              <Loader2 className="w-4 h-4 animate-spin text-[var(--accent-text)]" aria-hidden="true" />
+                            ) : (
+                              <LocateFixed className="w-4 h-4 text-[var(--accent-text)]" aria-hidden="true" />
+                            )}
+                            <span>Use My GPS</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="flex lg:justify-center">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDraft((p) => ({
+                              ...p,
+                              origin: p.destinationOrRegion,
+                              destinationOrRegion: p.origin,
+                            }))
+                          }
+                          aria-label="Swap current location and destination"
+                          title="Swap current location and destination"
+                          className="min-h-[44px] min-w-[44px] px-3 rounded-xl aevyra-glass-inner border border-[var(--glass-border)] hover:border-[var(--glass-gold-border)] text-xs font-semibold text-[var(--text-primary)] inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--border-focus)]"
+                        >
+                          <ArrowRightLeft className="w-4 h-4 text-[var(--accent-text)]" aria-hidden="true" />
+                          <span className="lg:sr-only">Swap</span>
+                        </button>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <label htmlFor="wizard-destination" className="font-semibold text-[var(--text-secondary)] block">
+                          Destination *
+                        </label>
+                        <input
+                          id="wizard-destination"
+                          type="text"
+                          value={draft.destinationOrRegion}
+                          onChange={(e) => setDraft((p) => ({...p, destinationOrRegion: e.target.value}))}
+                          placeholder="e.g., Jaipur, Manali, Bhadrachalam"
+                          aria-label="Destination"
+                          className={`${GLASS_INPUT_CLASS} min-h-[44px] w-full`}
+                        />
+                      </div>
                     </div>
                     {gpsStatus && (
                       <p role="status" className="text-[11px] text-[var(--text-secondary)]">

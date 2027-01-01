@@ -278,6 +278,7 @@ export function PlanTripPage() {
   const [viewMode, setViewMode] = useState<BuilderViewMode>('day');
   const [mobilePane, setMobilePane] = useState<'itinerary' | 'map'>('itinerary');
   const [showTripSettings, setShowTripSettings] = useState(Boolean(prefilledDest));
+  const [blankWizardFocusNonce, setBlankWizardFocusNonce] = useState(0);
   const [activeDay, setActiveDay] = useState<number>(() =>
     Number.isInteger(dayParam) && dayParam >= 1 ? dayParam : 1,
   );
@@ -712,58 +713,31 @@ export function PlanTripPage() {
   };
 
   const handleCreateNewBlankTrip = () => {
-    const locationErrors: string[] = [];
-    if (form.startingLocation.trim()) {
-      const originCheck = validateIndiaLocationInput(form.startingLocation);
-      if (!originCheck.valid && originCheck.reason) {
-        locationErrors.push(`Starting location: ${originCheck.reason}`);
-      }
-    }
-    for (const dest of form.destinations) {
-      const destCheck = validateIndiaLocationInput(dest);
-      if (!destCheck.valid && destCheck.reason) {
-        locationErrors.push(destCheck.reason);
-      }
-    }
-    if (locationErrors.length > 0) {
-      setErrors(locationErrors);
-      setShowTripSettings(true);
-      setStatusBanner('Please select destinations within India before creating a trip.');
-      return;
-    }
-
-    const problems = collectFormValidationErrors();
-    if (problems.length) { setErrors(problems); return; }
-    const safeStart =
-      form.startDate && form.startDate >= todayIso ? form.startDate : defaultDates.startDate;
-    const safeEnd =
-      form.endDate && form.endDate >= safeStart && diffDaysInclusive(safeStart, form.endDate) <= 60
-        ? form.endDate
-        : addDaysToIso(safeStart, 3);
+    const safeStart = defaultDates.startDate;
+    const safeEnd = defaultDates.endDate || addDaysToIso(safeStart, 3);
     const created = createBlankTrip({
-      preferences: {dailyStartTime: form.dailyStartTime, dailyEndTime: form.dailyEndTime, foodPreference: form.foodPreference, interests: form.interests, preserveStopOrder: form.preserveStopOrder, maxStopsPerDay: form.maxStopsPerDay},
-      title: form.destinations[0] ? `${form.destinations[0]} Custom Trip` : 'Custom India Trip',
-      startingLocation: form.startingLocation.trim() || 'Hyderabad',
-      destinations: form.destinations.length > 0 ? form.destinations : ['Jaipur'],
+      title: 'New Trip',
+      startingLocation: '',
+      destinations: [],
       startDate: safeStart,
       endDate: safeEnd,
-      travellers: Math.min(30, Math.max(1, Math.round(form.travellers || 2))),
-      budgetInr: form.totalBudgetInr,
-      transportMode: form.transport,
-      planningMode: form.planningMode,
+      travellers: 2,
+      budgetInr: 0,
+      transportMode: 'Train',
+      planningMode: 'auto',
     });
-    if (form.hotelPerNightInr != null) updateBudgetConfig(created.id, {
-      totalBudgetInr: form.totalBudgetInr, travellers: form.travellers, days: created.days.length,
-      transportMode: form.transport, hotelPerNightInr: form.hotelPerNightInr,
-    });
+    setErrors([]);
+    setShowTripSettings(false);
+    setGroundedRoutePreview(null);
     setActiveDay(1);
+    setBlankWizardFocusNonce((n) => n + 1);
     setSearchParams((prev) => {
       const next = new URLSearchParams(prev);
       next.set('trip', created.id);
       next.delete('day');
       return next;
     });
-    setStatusBanner(`Created new blank trip "${created.title}".`);
+    setStatusBanner('Started a new blank trip. Enter your starting location and destination below.');
   };
 
   const handleAddDay = () => {
@@ -1492,6 +1466,7 @@ export function PlanTripPage() {
               : null
           }
           hasExistingStops={Boolean(activeTrip && activeTrip.days.some((d) => d.activities.length > 0))}
+          focusWizardNonce={blankWizardFocusNonce}
           dayStartTime={form.dailyStartTime}
           dayEndTime={form.dailyEndTime}
           onRoutePreviewChange={setGroundedRoutePreview}

@@ -26,11 +26,21 @@ test('4-step Guided Trip Wizard wires Steps 1-4, GPS fallback, Suggest Places, B
   assert.match(wizard, /data-testid="wizard-step-3"/);
   assert.match(wizard, /data-testid="wizard-step-4"/);
 
-  // Step 1 GPS capture & permission/fallback handling
+  // Step 1 GPS capture, Destination field & Swap button
   assert.match(wizard, /Use My GPS/);
+  assert.match(wizard, /id="wizard-destination"/);
+  assert.match(wizard, /Swap current location and destination/);
   assert.match(wizard, /navigator\.geolocation\.getCurrentPosition/);
   assert.match(wizard, /PERMISSION_DENIED/);
   assert.match(wizard, /Location permission was denied/);
+
+  // New Blank Trip creates a clean "New Trip" (never copies previous trip name) and focuses wizard Step 1
+  assert.match(planPage, /title:\s*'New Trip'/);
+  assert.match(planPage, /startingLocation:\s*''/);
+  assert.match(planPage, /destinations:\s*\[\]/);
+  assert.match(planPage, /setBlankWizardFocusNonce\(\(n\) => n \+ 1\)/);
+  assert.match(planPage, /focusWizardNonce=\{blankWizardFocusNonce\}/);
+  assert.match(wizard, /scrollIntoView\(\{behavior:\s*'smooth',\s*block:\s*'start'\}\)/);
 
   // Step 2 multi-stop destinations & optional INR budget
   assert.match(wizard, /Primary Next Destination/);
