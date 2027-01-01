@@ -834,24 +834,15 @@ async function startServer() {
   });
 
   app.get('/api/drive/status', async (req: Request, res: Response) => {
-    const diagnostics = {
-      VITE_GOOGLE_DRIVE_CLIENT_ID: Boolean(process.env.VITE_GOOGLE_DRIVE_CLIENT_ID?.trim()),
-      GOOGLE_DRIVE_CLIENT_SECRET: Boolean(process.env.GOOGLE_DRIVE_CLIENT_SECRET?.trim()),
-      GOOGLE_DRIVE_REDIRECT_URI: Boolean(process.env.GOOGLE_DRIVE_REDIRECT_URI?.trim()),
-      DRIVE_OAUTH_STATE_SECRET: Boolean(process.env.DRIVE_OAUTH_STATE_SECRET?.trim()),
-      DRIVE_TOKEN_ENCRYPTION_KEY: hasValidDriveTokenEncryptionKey(),
-      VITE_SUPABASE_URL: Boolean(process.env.VITE_SUPABASE_URL?.trim()),
-      SUPABASE_SERVICE_ROLE_KEY: Boolean(process.env.SUPABASE_SERVICE_ROLE_KEY?.trim()),
-    };
-    const configured = Object.values(diagnostics).every(Boolean);
+    const configured = Boolean(process.env.VITE_GOOGLE_DRIVE_CLIENT_ID?.trim() && process.env.GOOGLE_DRIVE_CLIENT_SECRET?.trim() && process.env.GOOGLE_DRIVE_REDIRECT_URI?.trim() && process.env.DRIVE_OAUTH_STATE_SECRET?.trim() && hasValidDriveTokenEncryptionKey() && supabaseServerConfig());
     const auth = await authenticateSupabaseRequest(req).catch(() => null);
     if (!auth) { res.json({configured, connected: false, scope: 'https://www.googleapis.com/auth/drive.file', message: configured ? 'Sign in to connect Google Drive.' : 'Google Drive OAuth is not configured.'}); return; }
     try {
       const result = await supabaseRest<DriveConnectionRow[]>(auth, `drive_connections?user_id=eq.${encodeURIComponent(auth.userId)}&select=root_folder_name,google_email&limit=1`);
       if (!result.response.ok) throw new Error('DRIVE_STATUS_DB_UNAVAILABLE');
       const row = result.data?.[0];
-      res.json({configured, connected: Boolean(row), folderName: row?.root_folder_name ?? null, googleEmail: row?.google_email ?? null, scope: 'https://www.googleapis.com/auth/drive.file', message: row ? 'Google Drive is connected.' : 'Google Drive is disconnected.', diagnostics});
-    } catch (error) { const mapped = safeDriveError(error); res.status(mapped.statusCode).json({configured, connected: false, error: mapped.error, status: mapped.status, diagnostics}); }
+      res.json({configured, connected: Boolean(row), folderName: row?.root_folder_name ?? null, googleEmail: row?.google_email ?? null, scope: 'https://www.googleapis.com/auth/drive.file', message: row ? 'Google Drive is connected.' : 'Google Drive is disconnected.'});
+    } catch (error) { const mapped = safeDriveError(error); res.status(mapped.statusCode).json({configured, connected: false, error: mapped.error, status: mapped.status}); }
   });
 
   app.get('/api/drive/oauth/start', async (req: Request, res: Response) => {
